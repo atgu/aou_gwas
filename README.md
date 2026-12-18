@@ -31,8 +31,6 @@ The Workbench tables require Controlled Tier access. See the [official overview]
 
 ## Code and dependencies
 
-Individual-level data and production intermediate files are excluded from this repository. Resource definitions and environment-specific paths are provided in [resources.py](utils/resources.py) and individual scripts.
-
 [v8/pipeline/](v8/pipeline/) contains association and meta-analysis code;
 [v8/results/](v8/results/) contains result processing;
 [v8/figure_prep/](v8/figure_prep/) and [v8/figures/](v8/figures/) contain figure preparation and plotting.
