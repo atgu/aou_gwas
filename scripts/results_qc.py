@@ -15,10 +15,10 @@ from shlex import quote as shq
 import time
 from tqdm import tqdm
 
-from aou_gwas import *  # for dataproc
-# from utils.utils import *  # for QoB
-# from utils.resources import *  # for QoB
-# from utils.results_loading import * # for QoB
+# from aou_gwas import *  # for dataproc
+from utils.utils import *  # for QoB
+from utils.resources import *  # for QoB
+from utils.results_loading import * # for QoB
 
 def get_AF_bins(field):
     bins = (hl.case()
@@ -558,11 +558,14 @@ def main(args):
         pheno_ht.export('gs://aou_wlu/250k_qc/aou_phenotype_meta_info_250k.txt.bgz')
 
         ht = hl.read_table('gs://aou_results/250k/v1.1/utils/aou_phenotype_meta_info.ht')
+        ht = ht.filter(ht.phenoname == '1740630')
+        ht.show()
         ht.describe()
         ht.show()
         print(ht.count())
         print(ht.aggregate(hl.agg.counter(ht.pop)))
         print(ht.aggregate(hl.agg.counter(ht.pop + ': ' + ht.category)))
+
 
 
 
@@ -579,7 +582,7 @@ def main(args):
         # tx_ht = add_liftover_rg37_to_rg38_ht(tx_ht)
         # tx_ht = tx_ht.checkpoint('gs://aou_wlu/250k_analysis/tx_annotation_liftover_grch38.ht', _read_if_exists=True)
 
-        if not hl.hadoop_exists(HT_VEP) or args.overwrite:
+        if not hl.hadoop_exists(HT_VEP):
             indel_vep_ht = hl.read_table(get_aou_util_path(name="vep")).select('vep')
             snp_vep_ht = hl.read_table(
                 'gs://gcp-public-data--gnomad/resources/context/grch38_context_vep_annotated.v105.ht').select('vep')

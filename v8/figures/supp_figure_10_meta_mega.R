@@ -1,3 +1,4 @@
+# Supplementary Figure 10. Mega-analysis and meta-analysis across three phenotypes.
 source('~/Dropbox (Partners HealthCare)/github_repo/aou_gwas/R/constants.R')
 library(locusviz)
 library(magick)
@@ -55,4 +56,4 @@ p = ggpubr::ggarrange(p_top, p_middle, p_bottom,
                       font.label = list(size = 10, color = "black", face = "bold", family = 'Arial'))
 
 
-output_figure(p, 'supplement', 'supp_figure10_meta_mega', height =5.5, width = 10)
+output_figure(p, 'supplement', 'supp_figure_10_meta_mega', height =5.5, width = 10)

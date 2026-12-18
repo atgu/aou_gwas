@@ -1,5 +1,6 @@
 import hail as hl
 import hailtop.batch as hb
+import hailtop.fs as hfs
 
 AC_CUTOFFS = list(range(0, 6)) + [10, 20, 50, 100]
 AF_CUTOFFS = sorted([0] + [y * 10 ** x for y in (1, 2, 5) for x in range(-4, 0)] + [0.99])
@@ -52,7 +53,7 @@ def get_cases_and_controls_from_log(log_format):
                                 controls = int(fields[4])
                                 break
                             except ValueError:
-                                logger.warn(f'Could not load number of cases or controls from {line}.')
+                                logger.warn('Could not parse case/control counts from the SAIGE log.')
                     elif line.endswith('samples were used in fitting the NULL glmm model and are found in sample file') or \
                             line.endswith('samples have been used to fit the glmm null model'):
                         # This is ahead of the case/control count line ("Analyzing ...") above so this should be ok
@@ -60,7 +61,7 @@ def get_cases_and_controls_from_log(log_format):
                         try:
                             cases = int(fields[0])
                         except ValueError:
-                            logger.warn(f'Could not load number of cases or controls from {line}.')
+                            logger.warn('Could not parse case/control counts from the SAIGE log.')
             return cases, controls
         except:
             pass
@@ -84,7 +85,7 @@ def get_heritability_from_log(log_file, quantitative_trait: bool = False):
                             heritability = tau / (tau + math.pi ** 2 / 3)
                         break
                     except:
-                        logger.warn(f'Could not load heritability from {line}.')
+                        logger.warn('Could not parse heritability from the SAIGE log.')
     return heritability
 
 
@@ -98,7 +99,7 @@ def get_saige_version_from_log(null_glmm_log):
                     packages = line2.strip().split()
                     version = [x for x in packages if 'SAIGE' in x][0]
                 except:
-                    logger.warning(f'Could not load version number from {line2} in {null_glmm_log}.')
+                    logger.warning('Could not parse the SAIGE version from the null-model log.')
     return version
 
 
@@ -110,7 +111,7 @@ def get_inverse_normalize_status(null_glmm_log):
                 try:
                     status = f.readline().strip().split()[1]
                 except:
-                    logger.warning(f'Could not load inv_norm status from {line} in {null_glmm_log}.')
+                    logger.warning('Could not parse inverse-normalization status from the null-model log.')
     return status.capitalize()
 
 
@@ -125,7 +126,7 @@ def get_saige_timing_grep(all_files):
         try:
             timing = float(result[0].split()[2])
         except:
-            logger.warning(f'Could not load timing from {result} in {log}.')
+            logger.warning('Could not parse timing from the SAIGE log.')
             continue
         chrom, pos = log.rsplit('.', 2)[0].rsplit('_', 2)[1:3]
         yield f'{chrom}:{pos}', timing
@@ -141,7 +142,7 @@ def get_null_model_timing(null_glmm_log):
                     line2 = f.readline()
                     cpu, _, wall = line2.strip().split()
                 except:
-                    logger.warning(f'Could not load null model timings from {line2} in {null_glmm_log}.')
+                    logger.warning('Could not parse timing from the null-model log.')
     return cpu, wall
 
 
@@ -216,6 +217,7 @@ def pull_out_col_keys(all_hts, row_keys, col_keys):
 def join_pheno_hts_to_mt(all_hts, row_keys, col_keys, temp_dir = None, inner_mode: str = 'overwrite',
                          repartition_final: int = None):
     rekeyed_hts = pull_out_col_keys(all_hts, row_keys, col_keys)
+    print(f'Joined HTs...')
     # mt = mwzj_hts_by_tree_on_batch(batch, rekeyed_hts, temp_dir, col_keys, debug=True,
     #                               inner_mode=inner_mode, repartition_final=repartition_final)
     mt = mwzj_hts_by_tree(rekeyed_hts, temp_dir, col_keys, debug=True,
@@ -354,11 +356,14 @@ def recode_single_pkd_to_new(pheno_key_dict):
     return new_dict
 
 
-def unify_saige_ht_variant_schema(ht):
+def unify_saige_ht_variant_schema(ht, sex_specific: bool = False):
+    ht = ht.annotate(SE=hl.float64(ht.SE), BETA=hl.float64(ht.BETA))
     shared = ("MarkerID", "AC_Allele2", "AF_Allele2", "MissingRate", "BETA", "SE", "var", "p.value.NA", "Is.SPA", "AF_case", "AF_ctrl", "Pvalue")
     ht = ht.select(*shared)
     if 'CHR' in list(ht.row):
         ht = ht.drop("CHR", "POS", "Allele1", "Allele2")
+    if sex_specific:
+        ht = ht.filter(ht.locus.contig == 'chrX')
     # if 'N' in list(ht.row):
     #     shared = ('MarkerID', 'AC', 'AF', 'N', 'BETA', 'SE', 'Tstat', 'varT', 'varTstar')
     # else:
@@ -373,16 +378,15 @@ def unify_saige_ht_variant_schema(ht):
     #                    **{field: ht[field] for field in shared_end})
     # else:
     #     ht = ht.select(*shared, *new_floats, *new_ints, *shared_end)
-    return ht.annotate(SE=hl.float64(ht.SE))
+    # ht.describe()
+    return ht
 
 
-def unify_saige_burden_ht_schema(ht, pop='other'):
-    ht.describe()
-    if 'phenoname' not in list(ht.row_value):
-        phenoname = hl.eval(ht.phenoname)
-        ht = ht.drop('phenoname')
-        ht = ht.annotate(phenoname = phenoname)
-        ht = ht.key_by('gene_id', 'gene_symbol', 'annotation', 'max_MAF', 'phenoname')
+def unify_saige_burden_ht_schema(ht, pop='other', sex_specific: bool = False):
+    # ht.describe()
+    ht = ht.key_by()
+    ht = ht.annotate(max_MAF = hl.if_else(hl.is_missing(ht.max_MAF), -1, ht.max_MAF))
+    ht = ht.key_by('gene_id', 'gene_symbol', 'annotation', 'max_MAF', 'phenoname')
     if pop != 'meta':
         shared = ( 'Pvalue', 'Pvalue_Burden', 'Pvalue_SKAT', 'Pvalue_log10', 'Pvalue_Burden_log10', 'Pvalue_SKAT_log10', 'CHR', 'POS',
                   'BETA_Burden', 'SE_Burden','MAC',  'Number_rare', 'Number_ultra_rare', 'total_variants', 'interval')
@@ -399,6 +403,11 @@ def unify_saige_burden_ht_schema(ht, pop='other'):
             ht = ht.select(*shared, CHR=hl.missing(hl.tstr), POS = hl.missing(hl.tint32))
         else:
             ht = ht.select(*shared, *new_ints)
+    ht = ht.annotate(MAC_control = hl.int32(ht.MAC_control))
+    if sex_specific:
+        print('chrXXXXXXXXXX')
+        ht = ht.filter(ht.interval.start.contig == 'chrX')
+    # print(ht.aggregate(hl.agg.counter(ht.annotation)))
     return ht
 
 
@@ -422,15 +431,56 @@ def get_n_even_intervals(n):
 
 
 
+def checkpoint_join(ht, path, checkpoint_kwargs, max_partitions=None):
+    # Keep existing checkpoints intact. Compact an oversized saved checkpoint
+    # into a separate reusable sibling instead of rebuilding its join.
+    if max_partitions is None:
+        return ht.checkpoint(path, **checkpoint_kwargs)
+    compact = path.removesuffix('.ht') + f'_compact_{max_partitions}.ht'
+    if checkpoint_kwargs.get('_read_if_exists'):
+        if hl.hadoop_exists(compact + '/_SUCCESS'):
+            return hl.read_table(compact)
+        if hl.hadoop_exists(path + '/_SUCCESS'):
+            saved = hl.read_table(path)
+            if saved.n_partitions() <= max_partitions:
+                return saved
+            ht = saved
+            path = compact
+    before = ht.n_partitions()
+    print(f'Join checkpoint: {before} -> at most {max_partitions} partitions: {path}', flush=True)
+    if before > max_partitions:
+        ht = ht.naive_coalesce(max_partitions)
+    return ht.checkpoint(path, **checkpoint_kwargs)
+
+
 def mwzj_hts_by_tree(all_hts, temp_dir, globals_for_col_key, debug=False, inner_mode = 'overwrite',
-                     repartition_final: int = None):
+                     repartition_final: int = None, max_join_fan_in: int = None,
+                     max_checkpoint_partitions: int = None):
+    if max_checkpoint_partitions is not None and max_checkpoint_partitions < 1:
+        raise ValueError('max_checkpoint_partitions must be positive')
+    if max_join_fan_in is not None and max_join_fan_in < 2:
+        raise ValueError('max_join_fan_in must be at least 2')
     chunk_size = int(len(all_hts) ** 0.5) + 1
     outer_hts = []
 
     checkpoint_kwargs = {inner_mode: True}
+    if inner_mode == '_read_if_exists':
+        # Reuse completed checkpoints, but replace partial output from failed writes.
+        checkpoint_kwargs['overwrite'] = True
     if repartition_final is not None:
         intervals = get_n_even_intervals(repartition_final)
         checkpoint_kwargs['_intervals'] = intervals
+
+    if max_join_fan_in is not None and inner_mode == '_read_if_exists':
+        final_path = f'{temp_dir}/fanin_{max_join_fan_in}_joined.ht'
+        compact_path = final_path.removesuffix('.ht') + f'_compact_{max_checkpoint_partitions}.ht'
+        if max_checkpoint_partitions is not None and hl.hadoop_exists(compact_path + '/_SUCCESS'):
+            ht = hl.read_table(compact_path)
+            return ht._unlocalize_entries('inner_row', 'inner_global', globals_for_col_key)
+        if hl.hadoop_exists(final_path + '/_SUCCESS'):
+            ht = checkpoint_join(hl.read_table(final_path), final_path,
+                                 checkpoint_kwargs, max_checkpoint_partitions)
+            return ht._unlocalize_entries('inner_row', 'inner_global', globals_for_col_key)
 
     if debug: print(f'Running chunk size {chunk_size}...')
     for i in range(chunk_size):
@@ -446,7 +496,30 @@ def mwzj_hts_by_tree(all_hts, temp_dir, globals_for_col_key, debug=False, inner_
                 print(f'problem in range {i * chunk_size}-{i * chunk_size + chunk_size}')
                 _ = [ht.describe() for ht in hts]
             raise
-        outer_hts.append(ht.checkpoint(f'{temp_dir}/temp_output_{i}.ht', **checkpoint_kwargs))
+        outer_hts.append(checkpoint_join(ht, f'{temp_dir}/temp_output_{i}.ht',
+                                        checkpoint_kwargs, max_checkpoint_partitions))
+    # Optional extra levels keep the final Spark task closure bounded. Existing
+    # leaf names/grouping stay unchanged so completed checkpoints can be reused.
+    level = 0
+    while max_join_fan_in is not None and len(outer_hts) > max_join_fan_in:
+        next_hts = []
+        for start in range(0, len(outer_hts), max_join_fan_in):
+            group = outer_hts[start:start + max_join_fan_in]
+            if debug:
+                print(f'Merge level {level}: {start}-{start + len(group)} ({len(group)} checkpoints)', flush=True)
+            joined = hl.Table.multi_way_zip_join(group, 'parts', 'part_globals')
+            joined = joined.transmute(row_field_name=hl.flatmap(
+                lambda i: hl.or_else(joined.parts[i].row_field_name,
+                    hl.range(hl.len(joined.part_globals[i].global_field_name)).map(
+                        lambda _: hl.missing(joined.parts[i].row_field_name.dtype.element_type))),
+                hl.range(hl.len(joined.part_globals))))
+            joined = joined.transmute_globals(global_field_name=hl.flatmap(
+                lambda g: g.global_field_name, joined.part_globals))
+            next_hts.append(checkpoint_join(joined,
+                f'{temp_dir}/fanin_{max_join_fan_in}_level_{level}_{start}.ht',
+                checkpoint_kwargs, max_checkpoint_partitions))
+        outer_hts = next_hts
+        level += 1
     ht = hl.Table.multi_way_zip_join(outer_hts, 'row_field_name_outer', 'global_field_name_outer')
     ht = ht.transmute(inner_row=hl.flatmap(lambda i: hl.coalesce(ht.row_field_name_outer[i].row_field_name, hl.range(0, hl.len(ht.global_field_name_outer[i].global_field_name))
                                                    .map(lambda _: hl.null(ht.row_field_name_outer[i].row_field_name.dtype.element_type))),
@@ -456,6 +529,9 @@ def mwzj_hts_by_tree(all_hts, temp_dir, globals_for_col_key, debug=False, inner_
                                            #         ht.row_field_name_outer[i].row_field_name),
                                            hl.range(hl.len(ht.global_field_name_outer))))
     ht = ht.transmute_globals(inner_global=hl.flatmap(lambda x: x.global_field_name, ht.global_field_name_outer))
+    if max_join_fan_in is not None:
+        ht = checkpoint_join(ht, f'{temp_dir}/fanin_{max_join_fan_in}_joined.ht',
+                             checkpoint_kwargs, max_checkpoint_partitions)
     mt = ht._unlocalize_entries('inner_row', 'inner_global', globals_for_col_key)
     return mt
 
@@ -555,18 +631,10 @@ def mwzj_hts_by_tree_on_batch(batch: hb.Batch, all_hts, temp_dir, globals_for_co
     return mt
 
 def all_and_leave_one_out(x, pop_array, all_f=hl.sum, loo_f=lambda i, x: hl.sum(x) - hl.or_else(x[i], 0)):
-    """
-    Applies a function to an input array for all populations, and for each of leave-one-out populations.
+    """Apply all_f to all populations and loo_f for each omitted population.
 
-    :param x: Input array
-    :param pop_array: Population array
-    :param all_f: Function for all populations. It takes the input array and returns a new value
-    :param loo_f: Function for each of leave-one-out populations. It takes an index of leave-one-out
-                  population and the input array, and returns an array of new values.
-    ...
-    :return: Array of new values for all populations and for each of leave-one-out populations.
-    :rtype: ArrayExpression
-    """
+    loo_f receives the omitted index and input array; return all and leave-one-out
+    results as an array expression."""
     arr = hl.array([all_f(x)])
     arr = arr.extend(hl.map(lambda i: loo_f(i, x), hl.range(hl.len(pop_array))))
     return hl.or_missing(hl.any(hl.is_defined, x), arr)
@@ -602,11 +670,12 @@ def run_meta_analysis(mt: hl.MatrixTable,
         unnorm_beta=mt.summary_stats[beta_field] / (mt.summary_stats[se_field] ** 2), inv_se2=1 / (mt.summary_stats[se_field] ** 2)
     )
     mt = mt.annotate_entries(
-        sum_unnorm_beta=all_and_leave_one_out(mt.unnorm_beta, mt.pheno_data.pop),
-        sum_inv_se2=all_and_leave_one_out(mt.inv_se2, mt.pheno_data.pop),
+        sum_unnorm_beta=all_and_leave_one_out(mt.unnorm_beta, mt.pheno_data.ancestry),
+        sum_inv_se2=all_and_leave_one_out(mt.inv_se2, mt.pheno_data.ancestry),
     )
     mt = mt.transmute_entries(
-        META_BETA=mt.sum_unnorm_beta / mt.sum_inv_se2, META_SE=hl.map(lambda x: hl.sqrt(1 / x), mt.sum_inv_se2)
+        META_BETA=mt.sum_unnorm_beta / mt.sum_inv_se2,
+        META_SE=hl.map(lambda x: hl.sqrt(1 / x), mt.sum_inv_se2)
     )
     mt = mt.annotate_entries(
         META_Pvalue=hl.map(lambda x: hl.log(2) + hl.pnorm(x, log_p=True), -hl.abs(mt.META_BETA / mt.META_SE))
@@ -617,7 +686,7 @@ def run_meta_analysis(mt: hl.MatrixTable,
         META_Q=hl.map(lambda x: hl.sum((mt.summary_stats[beta_field] - x) ** 2 * mt.inv_se2), mt.META_BETA),
         variant_exists=hl.map(lambda x: ~hl.is_missing(x), mt.summary_stats[beta_field]),
     )
-    mt = mt.annotate_entries(META_N_pops=all_and_leave_one_out(mt.variant_exists, mt.pheno_data.pop))
+    mt = mt.annotate_entries(META_N_pops=all_and_leave_one_out(mt.variant_exists, mt.pheno_data.ancestry))
     # filter Q-values when N_pops == 1
     mt = mt.annotate_entries(
         META_Q=hl.map(lambda i: hl.or_missing(mt.META_N_pops[i] > 1, mt.META_Q[i]), hl.range(hl.len(mt.META_Q)))
@@ -633,15 +702,15 @@ def run_meta_analysis(mt: hl.MatrixTable,
         mt = mt.annotate_entries(
             ac_cases=hl.map(lambda x: x[af_case_field] * x.N, mt.summary_stats),
             ac_controls=hl.map(lambda x: x[af_ctrl_field] * x.N, mt.summary_stats),
-            META_AC_Allele2=all_and_leave_one_out(mt.summary_stats[af_allele2_field] * mt.summary_stats.N, mt.pheno_data.pop),
-            META_N=all_and_leave_one_out(mt.summary_stats.N, mt.pheno_data.pop),
+            META_AC_Allele2=all_and_leave_one_out(mt.summary_stats[af_allele2_field] * mt.summary_stats.N, mt.pheno_data.ancestry),
+            META_N=all_and_leave_one_out(mt.summary_stats.N, mt.pheno_data.ancestry),
         )
 
 
     mt = mt.annotate_entries(
         META_AF_Allele2=mt.META_AC_Allele2 / mt.META_N,
-        META_AF_Cases=all_and_leave_one_out(mt.ac_cases, mt.pheno_data.pop) / mt.META_N,
-        META_AF_Controls=all_and_leave_one_out(mt.ac_controls, mt.pheno_data.pop) / mt.META_N,
+        META_AF_Cases=all_and_leave_one_out(mt.ac_cases, mt.pheno_data.ancestry) / mt.META_N,
+        META_AF_Controls=all_and_leave_one_out(mt.ac_controls, mt.pheno_data.ancestry) / mt.META_N,
     )
     mt = mt.drop(
         "unnorm_beta", "inv_se2", "variant_exists", "ac_cases", "ac_controls", "summary_stats", "META_AC_Allele2"
@@ -661,141 +730,24 @@ def run_meta_analysis(mt: hl.MatrixTable,
 
     col_fields = ["n_cases", "n_controls"]
     mt = mt.annotate_cols(
-        **{field: all_and_leave_one_out(mt.pheno_data[field], mt.pheno_data.pop) for field in col_fields}
+        **{field: all_and_leave_one_out(mt.pheno_data[field], mt.pheno_data.ancestry) for field in col_fields}
     )
-    col_fields += ["pop"]
+    col_fields += ["ancestry"]
     mt = mt.annotate_cols(
-        pop=all_and_leave_one_out(
-            mt.pheno_data.pop,
-            mt.pheno_data.pop,
+        ancestry=all_and_leave_one_out(
+            mt.pheno_data.ancestry,
+            mt.pheno_data.ancestry,
             all_f=lambda x: x,
             loo_f=lambda i, x: hl.filter(lambda y: y != x[i], x),
         )
     )
     mt = mt.transmute_cols(
         meta_analysis_data=hl.map(
-            lambda i: hl.struct(**{field: mt[field][i] for field in col_fields}), hl.range(hl.len(mt.pop))
+            lambda i: hl.struct(**{field: mt[field][i] for field in col_fields}), hl.range(hl.len(mt.ancestry))
         )
     )
 
     return mt
-
-
-def run_gene_meta_analysis(mt: hl.MatrixTable,
-                           beta_field: str = 'BETA',
-                           se_field: str = 'SE',
-                           af_allele2_field: str = 'AF_Allele2',
-                           ac_case_field: str='MAC_case',
-                           ac_ctrl_field: str='MAC_ctrl'):
-    """
-    Run inverse-variance fixed-effect meta-analysis for a given MatrixTable.
-
-    :param mt: Input MatrixTable, formatted similar to `load_final_sumstats_mt()`
-    ...
-    :return: Result MatrixTable with `meta_analysis` entries and `meta_analysis_data` columns.
-    :rtype: MatrixTable
-    """
-    # Annotate per-entry sample size
-    def get_n(pheno_data, i):
-        return pheno_data[i].n_cases + hl.or_else(pheno_data[i].n_controls, 0)
-
-    mt = mt.annotate_entries(
-        summary_stats=hl.map(
-            lambda x: x[1].annotate(N=hl.or_missing(hl.is_defined(x[1]), get_n(mt.pheno_data, x[0]))),
-            hl.enumerate(mt.summary_stats),
-        )
-    )
-
-    # Run fixed-effect meta-analysis (all + leave-one-out)
-    mt = mt.annotate_entries(
-        unnorm_beta=mt.summary_stats[beta_field] / (mt.summary_stats[se_field] ** 2), inv_se2=1 / (mt.summary_stats[se_field] ** 2)
-    )
-    mt = mt.annotate_entries(
-        sum_unnorm_beta=all_and_leave_one_out(mt.unnorm_beta, mt.pheno_data.pop),
-        sum_inv_se2=all_and_leave_one_out(mt.inv_se2, mt.pheno_data.pop),
-    )
-    mt = mt.transmute_entries(
-        META_BETA=mt.sum_unnorm_beta / mt.sum_inv_se2, META_SE=hl.map(lambda x: hl.sqrt(1 / x), mt.sum_inv_se2)
-    )
-    mt.META_BETA.show()
-    mt.META_SE.show()
-    mt = mt.annotate_entries(
-        META_Pvalue=hl.map(lambda x: hl.log(2) + hl.pnorm(x, log_p=True), -hl.abs(mt.META_BETA / mt.META_SE))
-    )
-
-    # Run heterogeneity test (Cochran's Q)
-    mt = mt.annotate_entries(
-        META_Q=hl.map(lambda x: hl.sum((mt.summary_stats[beta_field] - x) ** 2 * mt.inv_se2), mt.META_BETA),
-        variant_exists=hl.map(lambda x: ~hl.is_missing(x), mt.summary_stats[beta_field]),
-    )
-    mt = mt.annotate_entries(META_N_pops=all_and_leave_one_out(mt.variant_exists, mt.pheno_data.pop))
-    # filter Q-values when N_pops == 1
-    mt = mt.annotate_entries(
-        META_Q=hl.map(lambda i: hl.or_missing(mt.META_N_pops[i] > 1, mt.META_Q[i]), hl.range(hl.len(mt.META_Q)))
-    )
-    mt = mt.annotate_entries(
-        META_Pvalue_het=hl.map(
-            lambda i: hl.pchisqtail(mt.META_Q[i], mt.META_N_pops[i] - 1, log_p=True), hl.range(hl.len(mt.META_Q))
-        ),
-        META_N=all_and_leave_one_out(mt.summary_stats.N, mt.pheno_data.pop),
-    )
-
-    # Add other annotations
-    # if af_case_field is not None or af_ctrl_field is not None:
-    #     mt = mt.annotate_entries(
-    #         ac_cases=hl.map(lambda x: x[af_case_field] * x.N, mt.summary_stats),
-    #         ac_controls=hl.map(lambda x: x[af_ctrl_field] * x.N, mt.summary_stats),
-    #         META_AC_Allele2=all_and_leave_one_out(mt.summary_stats[af_allele2_field] * mt.summary_stats.N, mt.pheno_data.pop),
-    #         META_N=all_and_leave_one_out(mt.summary_stats.N, mt.pheno_data.pop),
-    #     )
-    #
-    #
-    # mt = mt.annotate_entries(
-    #     META_AF_Allele2=mt.META_AC_Allele2 / mt.META_N,
-    #     META_AF_Cases=all_and_leave_one_out(mt.ac_cases, mt.pheno_data.pop) / mt.META_N,
-    #     META_AF_Controls=all_and_leave_one_out(mt.ac_controls, mt.pheno_data.pop) / mt.META_N,
-    # )
-    # mt = mt.drop(
-    #     "unnorm_beta", "inv_se2", "variant_exists", "ac_cases", "ac_controls", "summary_stats", "META_AC_Allele2"
-    # )
-    mt = mt.drop(
-        "unnorm_beta", "inv_se2", "variant_exists",  "summary_stats",
-    )
-    #
-    # Format everything into array<struct>
-    def is_finite_or_missing(x):
-        return hl.or_missing(hl.is_finite(x), x)
-
-    # meta_fields = ["BETA", "SE", "Pvalue", "Q", "Pvalue_het", "N", "N_pops", "AF_Allele2", "AF_Cases", "AF_Controls"]
-    meta_fields = ["BETA", "SE", "Pvalue", "Q", "Pvalue_het", "N", "N_pops"]
-    mt = mt.transmute_entries(
-        meta_analysis=hl.map(
-            lambda i: hl.struct(**{field: is_finite_or_missing(mt[f"META_{field}"][i]) for field in meta_fields}),
-            hl.range(hl.len(mt.META_BETA)),
-        )
-    )
-
-    col_fields = ["n_cases", "n_controls"]
-    mt = mt.annotate_cols(
-        **{field: all_and_leave_one_out(mt.pheno_data[field], mt.pheno_data.pop) for field in col_fields}
-    )
-    col_fields += ["pop"]
-    mt = mt.annotate_cols(
-        pop=all_and_leave_one_out(
-            mt.pheno_data.pop,
-            mt.pheno_data.pop,
-            all_f=lambda x: x,
-            loo_f=lambda i, x: hl.filter(lambda y: y != x[i], x),
-        )
-    )
-    mt = mt.transmute_cols(
-        meta_analysis_data=hl.map(
-            lambda i: hl.struct(**{field: mt[field][i] for field in col_fields}), hl.range(hl.len(mt.pop))
-        )
-    )
-
-    return mt
-
 
 
 def run_stouffer(mt):
@@ -811,7 +763,7 @@ def run_stouffer(mt):
     def get_n_eff(pheno_data, i):
         n_controls = hl.or_else(pheno_data[i].n_controls, 0)
         n_cases = pheno_data[i].n_cases
-        return (4 * n_cases * n_controls) / (n_cases + n_controls)
+        return hl.if_else(n_controls ==0, hl.float64(n_cases), (4.0 * n_cases * n_controls) / (n_cases + n_controls))
 
 
 
@@ -829,10 +781,7 @@ def run_stouffer(mt):
         )
     )
 
-    mt = mt.filter_entries(
-        hl.is_defined(mt.summary_stats[P_FIELDS[0]]) &
-        hl.is_defined(mt.summary_stats[P_FIELDS[1]]) &
-        hl.is_defined(mt.summary_stats[P_FIELDS[2]])) # TODO: check if this is necessary?
+    mt = mt.annotate_entries(META_MAC = hl.sum(mt.summary_stats.MAC))
     mt = mt.annotate_entries(**{p_field: hl.map(lambda x: _edit_pvalue(x), mt.summary_stats[p_field]) for p_field in P_FIELDS})
 
     for test in list(P_TESTS.keys()):
@@ -843,17 +792,23 @@ def run_stouffer(mt):
 
         if two_tail:
             mt = mt.annotate_entries(**{p_field: mt[p_field]/2},
-                                     **{beta_field: mt.summary_stats[beta_field]})
+                                     **{beta_field:  mt.summary_stats[beta_field]})
         else:
             mt = mt.annotate_entries(**{beta_field: hl.map(lambda x: hl.int(hl.is_defined(x)), mt[p_field])})
+        # OLD:
+        # mt = mt.annotate_entries(**{f'weighted_Z_numerator_{test}' :
+        #                             hl.map(lambda x,y, z: hl.sqrt(x)*(-hl.qnorm(y))*  hl.sign(z),
+        #                                    mt.summary_stats.N_eff, mt[p_field], mt[beta_field])})
+        # mt = mt.annotate_entries(**{f'META_Stats_{test}': hl.sum(mt[f'weighted_Z_numerator_{test}']) / (hl.sqrt(hl.sum(mt.summary_stats.N_eff)))}, )
+        # NEW:
         mt = mt.annotate_entries(**{f'weighted_Z_numerator_{test}' :
-                                    hl.map(lambda x,y, z: hl.sqrt(x)*(-hl.qnorm(y))*  hl.sign(z),
-                                           mt.summary_stats.N, mt[p_field], mt[beta_field])})
-        mt = mt.annotate_entries(**{f'META_Stats_{test}': hl.sum(mt[f'weighted_Z_numerator_{test}']) / (hl.sqrt(hl.sum(mt.summary_stats.N)))}, )
+                                    hl.map(lambda w, x, y, z: hl.sqrt(w)*hl.sqrt(x)*(-hl.qnorm(y))*  hl.sign(z),
+                                           mt.summary_stats[f'two_pq_{p_field}'], mt.summary_stats.N_eff, mt[p_field], mt[beta_field])})
+        mt = mt.annotate_entries(**{f'META_Stats_{test}':
+                                    hl.sum(mt[f'weighted_Z_numerator_{test}']) / (hl.sqrt(hl.sum(mt.summary_stats[f'two_pq_{p_field}']*mt.summary_stats.N_eff)))}, )
 
         if two_tail:
             mt = mt.annotate_entries(**{f'META_Pvalue_{test}': 2*hl.pnorm(hl.abs(mt[f'META_Stats_{test}']), lower_tail=False)})
         else:
             mt = mt.annotate_entries(**{f'META_Pvalue_{test}': hl.pnorm(mt[f'META_Stats_{test}'], lower_tail=False)})
-
     return mt

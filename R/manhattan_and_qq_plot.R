@@ -59,6 +59,8 @@ compute_lambda_with_af_cutoff <- function(data, pval_field, cutoff){
 
 ############## Setup Arguments ##############
 option_list <- list(
+  make_option('--combined-only', action='store_true', default=FALSE,
+              help='Skip individual annotation plots'),
   make_option(c("-a","--alpha"), type="double", default=5e-8,
               help="defult significant level [default= %default]", metavar="double"),
   make_option(c("-b","--bp_col"), type="character",
@@ -93,6 +95,14 @@ option_list <- list(
               help="-upper limit for the number of significant bps to highlight [default= %default]", metavar="integer"),
   make_option(c("-t","--top"), type="integer", default=3,
               help="-number of top significant bps to highlight [default= %default]", metavar="integer"),
+  make_option('--two-peak-panel', action='store_true', default=FALSE,
+              help='Use a dedicated label row for two variant peaks'),
+  make_option('--label-keep', type='character', default=NULL,
+              help='Comma-separated exact labels to retain; overrides automatic selection'),
+  make_option('--label-size', type='double', default=1.5,
+              help='Red label size in mm [default=%default]'),
+  make_option('--top-label-size', type='double', default=2,
+              help='Top red label size in mm [default=%default]'),
   make_option(c("-w","--af_col"), type="character", default='',
               help="allele count bin column [default= %default]", metavar="character")
 );
@@ -107,7 +117,13 @@ alpha <- opt$options$alpha
 dn_cut <- opt$options$dn_cut
 top <- opt$options$top
 siglim <- opt$options$siglim
+label_keep <- if (is.null(opt$options[['label-keep']])) NULL else strsplit(opt$options[['label-keep']], ',', fixed = TRUE)[[1]]
+label_size <- opt$options[['label-size']]
+top_label_size <- opt$options[['top-label-size']]
+stopifnot(is.finite(label_size), label_size > 0, is.finite(top_label_size), top_label_size > 0)
 pcol <- opt$options$pval_col
+two_peak <- isTRUE(opt$options[['two-peak-panel']])
+if (two_peak) stopifnot(length(unique(label_keep)) == 2)
 no_qqplot <- opt$options$no_qqplot
 af_col <- opt$options$af_col
 log_p <- opt$options$log10p
@@ -142,7 +158,19 @@ if(!is.null(opt$options$out)) {
 
 ############## Chromosome Label Adjustment ##############
 print('Formatting Chromosome column...')
+if ('unplaced' %in% names(data)) {
+  flag <- as.logical(data$unplaced)
+  stopifnot(!anyNA(flag), any(!flag),
+            all(flag == (is.na(data[[chr_col]]) | is.na(data[[bp_col]]))))
+  if (any(data[[pcol]][flag] > -log10(alpha)) ||
+      any(data[[name]][flag] %in% label_keep)) {
+    stop('A significant association or requested label lacks coordinates')
+  }
+  message(sum(flag), ' rows without coordinates retained in the export only')
+  data <- data[!flag, ]
+}
 data[[chr_col]] <- format_chromosome(data[[chr_col]])
+if ('unplaced' %in% names(data)) stopifnot(!anyNA(data[[chr_col]]), !anyNA(data[[bp_col]]))
 
 ############## Position Adjustment ##############
 print('Formatting Base Pair Position column...')
@@ -162,13 +190,19 @@ for(i in chr){
   len[i] <- max
   data[data[[chr_col]] == i,"new_bp"] <- data[data[[chr_col]]== i, bp_col] + s
   s <- s + len[i]
-  ctr[i] <- mean(c(max(data[data[[chr_col]] == i,'new_bp']),min(data[data[[chr_col]] == i,'new_bp'])))
+  ctr <- c(ctr, mean(range(data$new_bp[data[[chr_col]] == i])))
 }
 names(ctr) <- gsub('24', 'Y', gsub('23', 'X',chr))
 
 data$chr_col <- factor(data[[chr_col]],levels=chr)
+chrom_colors <- rep(c("#333366", "#6699CC"), length.out=length(chr))
 
-if(af_col != ''){
+# Only facet/color by af_col if it was actually requested AND exists in the data -- e.g. AoU
+# meta-analysis exports have no AC_bin column, so `-w AC_bin` (passed unconditionally by some
+# callers) would otherwise silently produce a color_col of all-NULL and crash ggpubr/facet_wrap
+# downstream with "Layer is missing color_col" rather than falling back to per-chromosome color.
+has_af_col <- af_col != '' && af_col %in% colnames(data)
+if(has_af_col){
   data$color_col <- data[[af_col]]
 }else{
   data$color_col <- data$chr_col
@@ -250,20 +284,33 @@ make_manhattan_and_qq_plot <- function(data, no_qqplot=no_qqplot, pcol=pcol, exp
     subdata <- subdata %>%
       filter(obs_pval>2)
   }
+  ticks <- loglog_breaks[loglog_breaks <= max(subdata$obs_pval, na.rm = TRUE)]
+  if (two_peak) ticks <- intersect(ticks, c(2, 5, 7, 10, 15, 20, 50, 100))
+  chromosome_labels <- gsub('20|22', '', names(ctr))
+  if (two_peak) {
+    chromosome_labels <- names(ctr)
+    stagger <- chromosome_labels %in% c('16', '18', '20', '22')
+    chromosome_labels[stagger] <- paste0('\n', chromosome_labels[stagger])
+  }
   plt_mh <- subdata %>%
     # filter(!is.infinite(obs_pval)) %>%
     ggplot + aes(x = new_bp, y = obs_pval, color = color_col, label= get(label)) +
     geom_point(size=0.1) +
     geom_hline(yintercept = -log10(alpha), lwd=0.15, color='#CC3311') +
     geom_hline(yintercept = 5, lwd=0.15, color='#e18a50') +
-    scale_x_continuous(label = gsub('20|22', '',names(ctr)), breaks = ctr) +
-    scale_y_continuous(trans = gwas_loglog_trans(), breaks=loglog_breaks)+
+    scale_x_continuous(labels = chromosome_labels, breaks = ctr) +
+    scale_y_continuous(trans = gwas_loglog_trans(), breaks = ticks,
+                       expand = expansion(mult = c(.05, if (two_peak) .13 else .04)))+
     scale_size_continuous(range = c(0.1,2)) +
     labs(x = "Chromosome",
          y = expression(bold(-log[10](P))))
-  if(af_col == ''){
+  if(!has_af_col){
+    # guides(color='none') drops the per-chromosome colour guide on the SCALE itself, so it
+    # survives the later `+ themes` (theme_classic() is a complete theme that would otherwise
+    # reset legend.position back to 'right' and re-show it).
     plt_mh <- plt_mh +
-      scale_color_manual(values =rep(c("#333366", "#6699CC"), length(chr))[1:length(chr)]) +
+      scale_color_manual(values = setNames(chrom_colors, levels(data$chr_col))) +
+      guides(color = 'none') +
       theme(legend.position = 'None')
   }else{
     plt_mh <- plt_mh +
@@ -271,7 +318,21 @@ make_manhattan_and_qq_plot <- function(data, no_qqplot=no_qqplot, pcol=pcol, exp
       theme(legend.position = 'top', legend.direction = 'horizontal') +
       facet_wrap(~color_col, ncol = 1)
   }
-  if(sum(subdata$obs_pval>-log10(alpha))==0){
+  if ('is_lead' %in% colnames(subdata)) {
+    # One label per peak: label only distance-clumped leads (is_lead==1 marked upstream, no LD),
+    # most-significant first, up to `siglim`; the top `top` are emphasised.
+    lead_idx <- which(subdata$is_lead == 1)
+    lead_idx <- lead_idx[order(subdata$obs_pval[lead_idx], decreasing = TRUE)]
+    subdata$top <- 0
+    subdata$sig <- 0
+    if (length(lead_idx) == 0) {
+      print("No lead variants to label")
+      run <- FALSE
+    } else {
+      subdata$sig[head(lead_idx, siglim)] <- 1
+      subdata$top[head(lead_idx, top)] <- 1
+    }
+  } else if(sum(subdata$obs_pval>-log10(alpha))==0){
     print("No significant value is presented")
     run <- FALSE
   } else if (sum(subdata$obs_pval>-log10(alpha))>top & sum(subdata$obs_pval>-log10(alpha))<siglim){
@@ -291,30 +352,55 @@ make_manhattan_and_qq_plot <- function(data, no_qqplot=no_qqplot, pcol=pcol, exp
   plt_mh <- plt_mh +
     themes
 
+  if (!is.null(label_keep)) {
+    selected <- which(as.character(subdata[[label]]) %in% label_keep)
+    selected <- selected[order(subdata$obs_pval[selected], decreasing = TRUE)]
+    selected <- selected[!duplicated(as.character(subdata[[label]][selected]))]
+    subdata$sig <- 0
+    subdata$top <- 0
+    subdata$sig[selected] <- 1
+    subdata$top[head(selected, top)] <- 1
+    run <- length(selected) > 0
+    missing_labels <- setdiff(label_keep, as.character(subdata[[label]][selected]))
+    if (length(missing_labels) && (two_peak || isTRUE(opt$options[['combined-only']]))) {
+      stop('Missing requested labels: ', paste(missing_labels, collapse=', '))
+    }
+    if (length(missing_labels)) warning('Requested labels absent in this annotation subset: ', paste(missing_labels, collapse=', '))
+  }
   if (run){
-    subdata$sig2 <- subdata$sig==1 & subdata$top==0
-    sub1 <- subset(subdata,sig2==1)
-    sub2 <- subset(subdata,top==1)
-
-    if (sum(subdata$sig)>top){
+    highlighted <- subdata[subdata$sig == 1 | subdata$top == 1, ]
+    highlighted$display_label <- as.character(highlighted[[label]])
+    highlighted$label_size <- ifelse(highlighted$top == 1, top_label_size, label_size)
+    if (two_peak) {
+      # Anchor full gene:rsID labels in genomic order above the highest point.
+      highlighted <- highlighted[order(highlighted$new_bp), ]
+      xr <- range(subdata$new_bp)
+      yr <- range(pvalue_to_ll(subdata$obs_pval))
+      highlighted$label_x <- xr[1] + diff(xr) * c(.27, .78)
+      highlighted$label_y <- ll_to_pvalue(yr[2] + diff(yr) * .23)
       plt_mh <- plt_mh +
-        geom_point(data = sub1,color="#CC3311",alpha=0.7)+
-        geom_point(data=sub2,color="#CC3311") +
-        geom_label_repel(data = sub1,aes(fontface="bold"),color="#CC3311", size = 1.5 ,
-                   min.segment.length = unit(0, 'lines'),
-                   nudge_y = .2)+
-        geom_label_repel(data = sub2,aes(fontface="bold"),color="#CC3311" , size = 2 ,
-                   min.segment.length = unit(0, 'lines'),
-                   nudge_y = .2)
-    }else{
+        theme(axis.text = element_text(size = 8), axis.title = element_text(size = 10)) +
+        geom_segment(data = highlighted, aes(xend = label_x, yend = label_y),
+                     color = '#CC3311', size = .28) +
+        geom_point(data = highlighted, color = '#CC3311', size = 1.3) +
+        # Pass millimetres directly so the point size scale cannot shrink the text.
+        geom_label(data = highlighted, aes(x = label_x, y = label_y, label = display_label),
+                   size = highlighted$label_size, color = '#CC3311',
+                   fontface = 'bold', label.padding = unit(.12, 'lines'), show.legend = FALSE)
+    } else {
       plt_mh <- plt_mh +
-        geom_point(data=sub2,color="#CC3311")+
-        geom_label_repel(data = sub2,aes(fontface="bold"),color="#CC3311", size = 2)
+        geom_point(data = highlighted, color = "#CC3311", size = 0.6) +
+        geom_label_repel(data = highlighted, aes(label = display_label, size = I(label_size)),
+          color = "#CC3311", fontface = "bold", lineheight = 0.8,
+          label.padding = unit(0.1, 'lines'), box.padding = 0.4,
+          point.padding = 0.2, segment.size = 0.2, min.segment.length = 0,
+          max.overlaps = Inf, max.iter = 100000, max.time = 5,
+          force = 2, seed = 1, show.legend = FALSE)
     }
   }
 
   if(no_qqplot){
-    height = if_else(af_col == '', 50, 250)
+    height = if (two_peak) 55 else if_else(!has_af_col, 50, 250)
     png(paste0(output_prefix,"_",pcol,"_manhattan.png"), width=140/in2mm, height=height/in2mm, units = 'in', res = 300)
     print(plt_mh)
     dev.off()
@@ -340,7 +426,7 @@ if(!is.null(opt$options$multi_pheno)){
     make_manhattan_and_qq_plot(data=sub_data, no_qqplot=no_qqplot, pcol=pcol,  dn_cut=dn_cut, output_prefix=paste0(output_prefix, '_', pheno), alpha=alpha, top=top, siglim=siglim, log_p=log_p, label=name)
   }
 }else{
-  if('annotation' %in% colnames(data)){
+  if('annotation' %in% colnames(data) && !opt$options[['combined-only']]){
     for(annt in names(table(data$annotation))){
       subdata <- data%>% filter(annotation == annt)
       make_manhattan_and_qq_plot(data=subdata ,

@@ -107,6 +107,7 @@ def get_phecode_min_p_ht(
     return phecodes.rows()
 
 def get_lambda_gc(path, p_field, tag):
+    tag = '_Cauchy' if tag == '_cauchy' else tag
     ht = hl.read_table(path)
     lambda_gc = hl.eval(ht[f'lambda_gc_maxmaf{tag}'][f'lambda_gc_{p_field.replace("_log10", "")}'])
     return lambda_gc
@@ -145,6 +146,7 @@ def main(args):
         label = 'gene_symbol' if analysis_type=='gene' and result_type == 'gene' else 'locus'
         test_type = 'saige' if analysis_type == 'variant' else 'saige_gene'
         p_method = 'exact' if result_type == 'gene' else 'approx_cdf'
+        alpha = 6.7e-7 if result_type == 'gene' else 5e-8
         tags = args.tag.split(",") if analysis_type == 'gene' and result_type == 'gene' else ['']
 
         for pop in pops:
@@ -170,7 +172,9 @@ def main(args):
             for i in tqdm(range(len(phenos_to_run))):
                 phenoname = list(phenos_to_run)[i]
                 for tag in tags:
-                    input_path = f'{root}/phenotype_{phenoname}/{result_type}_results_{p_method}_expected_p{tag}.txt.bgz'
+                    if tag == '_cauchy' and 'SKAT' not in args.p_field: continue
+                    input_path = f"{root}/phenotype_{phenoname}/{result_type}_results_{p_method}_expected_p{'_Cauchy' if tag == '_cauchy' else tag}.txt.bgz"
+
                     if hl.hadoop_exists(input_path):
                         # lambda_gc = hl.eval(hl.read_table(input_path.replace('.txt.bgz', '.ht')).lambda_gc)
                         # print(f'Lambda GC: {lambda_gc}')
@@ -184,7 +188,7 @@ def main(args):
                             j_lambda.image("hailgenetics/hail:0.2.130-py3.9")
                             j_lambda.memory('lowmem')
                             lambda_gc = j_lambda.call(get_lambda_gc,
-                                                      path=input_path.replace('.txt.bgz', '.ht'),
+                                                      path=input_path.replace(f'.txt.bgz', '.ht'),
                                                       p_field = args.p_field,
                                                       tag = tag
                                    )
@@ -197,12 +201,14 @@ def main(args):
                             # j_plot.memory('highmem')
                             output_files = {}
                             if analysis_type == 'gene' and result_type == 'gene':
+                                annotations = ['_pLoF', '_missenseLC', '_synonymous', '']
+                                if tag == '_cauchy': annotations = ['']
                                 if args.include_qq_plot:
-                                    for annt in ['_pLoF', '_missenseLC', '_synonymous', '']:
+                                    for annt in annotations:
                                         for p_type in ['qqplot', 'qq_and_manhattan']:
                                             output_files[f'{p_type}{annt}.png'] = f'{{root}}{annt}_{args.p_field}_{p_type}.png'
                                 else:
-                                    for annt in ['_pLoF', '_missenseLC', '_synonymous', '']:
+                                    for annt in annotations:
                                             output_files[f'manhattan{annt}.png'] = f'{{root}}{annt}_{args.p_field}_manhattan.png'
                             else:
                                 if args.include_qq_plot:
@@ -211,7 +217,10 @@ def main(args):
                                 else:
                                     output_files={'manhattan.png': f'{{root}}_{args.p_field}_manhattan.png',}
                             j_plot.declare_resource_group(result=output_files)
-                            R_command = f"Rscript /R/manhattan_and_qq_plot.R -e {args.p_field.replace('_log10', '_expected_log10')} -f {input_data} -g $(<{lambda_gc.as_str()}) -q {no_qqplot} -n {label} -p {args.p_field} -c CHR -b POS -o {j_plot.result}; "
+                            if '_log10' in args.p_field:
+                                R_command = f"Rscript /R/manhattan_and_qq_plot.R -a {alpha} -e {args.p_field.replace('_log10', '_expected_log10')} -f {input_data} -g $(<{lambda_gc.as_str()}) -q {no_qqplot} -n {label} -p {args.p_field} -c CHR -b POS -o {j_plot.result}; "
+                            else:
+                                R_command = f"Rscript /R/manhattan_and_qq_plot.R -a {alpha} -f {input_data} -g $(<{lambda_gc.as_str()}) -q {no_qqplot} -n {label} -p {args.p_field} -c CHR -b POS -o {j_plot.result}; "
                             j_plot.command(R_command)
                             # j_plot.command(f'find io/batch/ -type f')
                             b.write_output(j_plot.result, f'{output_dir}.{pop.upper()}.{args.p_field}{tag}.{result_type}')
@@ -238,25 +247,25 @@ def main(args):
             # else:
             #     phenos_to_run = phenos_to_run_by_pop[pop]
 
-    if not args.skip_phecode_mega_plot:
-        for pop in pops:
-            print(pop)
-            phecode_ht = get_phecode_min_p_ht(
-                analysis_type = analysis_type,
-                result_type = args.result_type,
-                test_type= args.test_type,
-                pop = pop,
-            ) # TODO: edit to filter to max_MAF groups
-            test_type = ''
-            if analysis_type == 'gene' and args.result_type == 'gene':
-                test_type = f'_{args.test_type}'
-            phecode_ht = phecode_ht.checkpoint(
-                get_aou_analysis_results_path(analysis_type = analysis_type, pop = pop, output_tag = f'phecode_min_p{test_type}', result_type = args.result_type, extension ='ht'),
-            _read_if_exists= not args.overwrite, overwrite = args.overwrite)
-            phecode_ht.export(
-                get_aou_analysis_results_path(analysis_type=analysis_type, pop=pop, output_tag='phecode_min_p',
-                                              result_type=args.result_type, extension='txt.bgz')
-            )
+    # if not args.skip_phecode_mega_plot:
+    #     for pop in pops:
+    #         print(pop)
+    #         phecode_ht = get_phecode_min_p_ht(
+    #             analysis_type = analysis_type,
+    #             result_type = args.result_type,
+    #             test_type= args.test_type,
+    #             pop = pop,
+    #         ) # TODO: edit to filter to max_MAF groups
+    #         test_type = ''
+    #         if analysis_type == 'gene' and args.result_type == 'gene':
+    #             test_type = f'_{args.test_type}'
+    #         phecode_ht = phecode_ht.checkpoint(
+    #             get_aou_analysis_results_path(analysis_type = analysis_type, pop = pop, output_tag = f'phecode_min_p{test_type}', result_type = args.result_type, extension ='ht'),
+    #         _read_if_exists= not args.overwrite, overwrite = args.overwrite)
+    #         phecode_ht.export(
+    #             get_aou_analysis_results_path(analysis_type=analysis_type, pop=pop, output_tag='phecode_min_p',
+    #                                           result_type=args.result_type, extension='txt.bgz')
+    #         )
 
     b.run()
 
@@ -291,7 +300,7 @@ if __name__ == "__main__":
         "--pops", help="comma-separated list", default="afr,amr,eas,eur,mid,sas"
     )
     parser.add_argument(
-        "--tag", help="gene-level results frequency group", default="_0.001,_0.01,_0.0001"
+        "--tag", help="gene-level results frequency group", default="_0.001,_0.01,_0.0001,_cauchy"
     )
     parser.add_argument(
         "--p-field", help="p value field", default="Pvalue_log10"

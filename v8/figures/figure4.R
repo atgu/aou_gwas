@@ -1,4 +1,8 @@
-source('~/Dropbox (Partners HealthCare)/github_repo/aou_gwas/R/constants.R')
+# Preserve the journal aspect ratio; give panel b more height for larger full labels.
+# Embedded PNG text needs source regeneration.
+figure_scale <- 1.15
+source(if (file.exists('R/constants.R')) 'R/constants.R' else '~/Dropbox (Partners HealthCare)/github_repo/aou_gwas/R/constants.R')
+main_only <- identical(Sys.getenv('AOU_MAIN_ONLY'), '1')
 # install.packages("BiocManager")
 # BiocManager::install("biovizBase")
 # BiocManager::install("plyranges")
@@ -9,12 +13,21 @@ source('~/Dropbox (Partners HealthCare)/github_repo/aou_gwas/R/constants.R')
 # devtools::install_github("mkanai/locusviz", dependencies = c('biovizBase', 'plyranges', 'ensembldb', 'AnnotationDbi'))
 library(locusviz)
 library(magick)
+# Revision panels use the two regenerated cross-biobank Manhattan PNGs.
+manhattan_image <- function(path) {
+  image_read(sub('\\.png$', paste0(Sys.getenv('MANHATTAN_SUFFIX', '_new'), '.png'), path))
+}
 
-any_burden <- read_gcs_fast('gs://aou_wlu/v8_analysis/aou_ukb_meta/significant_in_any_burden_0.001.txt.bgz') %>%
+any_burden <- read_gcs_fast('gs://aou_wlu/v8_analysis/revision_v1/significant_in_any_burden_0.001.txt.bgz') %>%
   filter(annotation != 'pLoF;missenseLC')
 
-aou_caf <- read_gcs_fast('gs://aou_analysis/v8/data/utils/CAF_pruned/ALL_CAF.txt.bgz')
-ukb_caf <- read_gcs_fast('gs://aou_analysis/v8/data/utils/CAF_pruned/genebass_gene_caf_500k.txt.bgz')  %>%
+caf_root <- Sys.getenv('FIGURE4_CAF_ROOT', 'gs://aou_analysis/v8/data/utils/CAF_pruned')
+read_caf <- function(filename) {
+  path <- file.path(caf_root, filename)
+  if (startsWith(path, 'gs://')) read_gcs_fast(path) else readr::read_tsv(path)
+}
+aou_caf <- read_caf('ALL_CAF.txt.bgz')
+ukb_caf <- read_caf('genebass_gene_caf_500k.txt.bgz') %>%
   select(gene_symbol=gene_id, annotation, CAF_genebass_01 = CAF) %>%
   mutate(annotation = if_else(annotation == 'missense|LC', 'missenseLC', annotation))
 
@@ -49,16 +62,9 @@ p1 <- any_burden %>%
   geom_segment(x = -log10(threshold), xend = -log10(threshold), y = 0, yend = -log10(threshold), color = "black", lty=2, lwd = 0.3) +
   themes +
   facet_grid(~annotation, labeller = label_type)  + 
-  guides(fill = guide_colorbar(
-    barwidth = 0.5,
-    barheight = 3,
-    title.theme = element_text(size = 3),
-    label.theme = element_text(size = 3)
-  )) + theme(
-    legend.key.size = unit(0.3, "cm"),
-    legend.box.spacing = unit(0, "cm"),
-    legend.box.margin = margin(0, 0, 0, 0),
-  ) + axa_themes
+  caf_comparison_style()
+
+p1
 
 pop_pattern = c('afr' = 'white',
                 'amr' = 'grey90',
@@ -68,17 +74,17 @@ pop_pattern = c('afr' = 'white',
                 'all_meta'= 'grey90')
 
 full_new_hits <- obtain_novelty_data_for_plot()
-p2 <- plot_novelty(data= full_new_hits, category_name='mcc2_phecodex', pop_pattern = pop_pattern, indexes = c(1,2,4,7,8,9))
+p2 <- evidence_matrix(full_new_hits, 'mcc2_phecodex', pop_pattern, indexes = c(1, 2, 4, 7, 8, 9),
+                      label_family = 'sans', label_size = 14, label_width = 48)
 
-manhattan_path <- '~/Dropbox (Partners HealthCare)/aou/axaou/v8/'
-genebass_info <- read_delim('~/Dropbox (Partners HealthCare)/0_very_often_used/genebass_pheno_results.txt.bgz')
-p3 <- ggdraw() +
-  draw_image(image_read(paste0(manhattan_path, 'gene/aou_ukb_META/META_CV_404_Burden.manhattan.png')))+
-  theme(plot.margin = unit(c(0.7, 0, 0, 0), "cm"))
-p4 <- ggdraw() +
-  draw_image(image_read(paste0(manhattan_path, 'gene/aou_ukb_META/META_DE_660.12_Burden.manhattan.png')))+
-  theme(plot.margin = unit(c(0.7, 0, 0, 0), "cm"))
-
+manhattan_path <- '~/Dropbox (Partners HealthCare)/aou_v8/figures/'
+# Preserve the Manhattan PNGs' native proportions even when the row is wider.
+manhattan_row <- function(path) {
+  ggdraw() + draw_image(manhattan_image(path), scale = 1) +
+    theme(plot.margin = unit(c(0.7, 0, 0, 0), 'cm'))
+}
+p3 <- manhattan_row(paste0(manhattan_path, 'META_GI_520.13_Burden_revision_v1.manhattan.png'))
+p4 <- manhattan_row(paste0(manhattan_path, 'META_DE_660.12_Burden_revision_v1.manhattan.png'))
 
 # p_bottom = ggpubr::ggarrange(p3,
 #                              p4, 
@@ -99,13 +105,13 @@ p4 <- ggdraw() +
 
 
 figure = ggpubr::ggarrange( p1,
-                            p2 + theme(plot.margin = unit(c(1,0,0.3,0), 'cm')) , 
+                            p2 + theme(plot.margin = unit(c(0.25,0.2,0.1,0.2), 'cm')),
                             p3,
                             p4, 
                             labels = c('a', 'b', 'c', 'd'), 
-                            ncol=1, vjust=1,hjust = 0, heights = c(0.8, 1, 0.8, 0.8),
+                            ncol=1, vjust=1,hjust = 0, heights = c(0.9, 1.6, 1, 1),
                             font.label = list(size = 20, color = "black", face = "bold", family = 'Arial'))
-output_figure(figure, 'main','figure4', height =274*1.5/25.4, width = 183*1.5/25.4)
+output_figure(figure, 'main','figure4_new', height =274*1.5*figure_scale/25.4, width = 180*1.5*figure_scale/25.4)
 
 
 
@@ -120,7 +126,7 @@ output_figure(figure, 'main','figure4', height =274*1.5/25.4, width = 183*1.5/25
 # ) %>%
 #   select(-max_MAF)
 # 
-# timd4_hits_info <- read_gcs_fast('gs://aou_wlu/v8_analysis/aou_ukb_meta/timd4_significant_in_meta_only_0.01.txt.bgz')  %>%
+# timd4_hits_info <- read_gcs_fast('gs://aou_wlu/v8_analysis/revision_v1/timd4_significant_in_meta_only_0.01.txt.bgz')  %>%
 #   distinct()
 # timd4_formatted_hits_info <- rbind(
 #   timd4_hits_info %>% 

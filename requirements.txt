@@ -1,7 +1,7 @@
 # Python dependencies for the aou_gwas pipelines.
-# Versions match what the production Docker images were tested against.
+# Stage-specific images may use different versions; this is not an environment lock.
 
-hail==0.2.135
+hail>=0.2.135
 gnomad==0.8.2
 numpy
 scipy

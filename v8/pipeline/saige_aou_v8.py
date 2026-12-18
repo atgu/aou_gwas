@@ -36,8 +36,26 @@ def range_table(log_file):
 TRANCHE = "v8"
 MY_BUCKET = 'gs://aou_wlu'
 ANALYSIS_BUCKET = "gs://aou_analysis/v8"
+RESULTS_BUCKET = "gs://aou_results/414k"
 DATA_PATH = f'{ANALYSIS_BUCKET}/data'
 TMP_BUCKET = 'gs://aou_tmp/v8'
+BILLING_PROJECT = 'all-by-aou-fy27'
+
+
+def sanitize_gcs_path(path):
+    return path.replace('gs://', '').replace('/', '__').replace('.', '_')
+
+
+def backup_ht_if_exists(path, reason):
+    if not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        return
+    backup_path = f'{TMP_BUCKET}/gene_cac_backups/{sanitize_gcs_path(path)}.ht'
+    if hl.hadoop_exists(f'{backup_path}/_SUCCESS'):
+        print(f'Backup already exists: {backup_path}')
+        return
+    print(f'Backing up existing HT before overwrite: {path} -> {backup_path}')
+    hl.read_table(path).write(backup_path, overwrite=False)
+
 
 N_GENE_PER_GROUP = {'all': 25, 'eur': 100, 'afr': 100, 'amr': 100, 'eas': 200, 'mid': 200, 'sas': 200}
 # CHUNK_SIZE = {'all': int(6.25e6),'eur': int(1.25e7), "afr": int(2.5e7), "amr": int(2.5e7), "eas": int(2.5e7), "mid": int(2.5e7), "sas": int(2.5e7)} # new for pgen
@@ -296,7 +314,7 @@ def annotate_expected_pvalue(
 
     return ht
 
-def create_expected_p_ht(pheno:str, ancestry:str, table_name:str, analysis_type:str, method:str, overwrite:bool, misc:bool=False):
+def create_expected_p_ht(pheno:str, ancestry:str, table_name:str, analysis_type:str, method:str, overwrite:bool, misc:bool=False, output_bucket:str=ANALYSIS_BUCKET):
     # if ancestry == 'meta':
         # hl.init(backend='batch', app_name=f'expected_p_{pheno}_{ancestry}_{method}_{table_name}_QoBiB')
     if '_to_' in pheno:
@@ -306,7 +324,7 @@ def create_expected_p_ht(pheno:str, ancestry:str, table_name:str, analysis_type:
     sex_tag = ''
     if pheno.endswith('male') or pheno.endswith('female'):
         sex_tag = f"_{pheno.split('_')[-1]}"
-    path = f'{ANALYSIS_BUCKET}/{software_type}ht_results{sex_tag}{"" if not misc else "_misc"}/{ancestry.upper()}/phenotype_{pheno}/{table_name}.ht'
+    path = f'{output_bucket}/{software_type}ht_results{sex_tag}{"" if not misc else "_misc"}/{ancestry.upper()}/phenotype_{pheno}/{table_name}.ht'
     success = path.replace('.ht', f'_{method}_expected_p.ht/_SUCCESS')
     if (hl.hadoop_exists(path) and not hl.hadoop_exists(success)) or overwrite:
         overwrite=True
@@ -386,7 +404,7 @@ def load_gene_data(directory: str,
                                 heritability = tau / (tau + math.pi ** 2 / 3)
                             break
                         except:
-                            logger.warn(f'Could not load heritability from {line}.')
+                            logger.warn('Could not parse heritability from the SAIGE log.')
         return heritability
 
     def get_saige_version_from_log(null_glmm_log):
@@ -399,7 +417,7 @@ def load_gene_data(directory: str,
                         packages = line2.strip().split()
                         version = [x for x in packages if 'SAIGE' in x][0]
                     except:
-                        logger.warning(f'Could not load version number from {line2} in {null_glmm_log}.')
+                        logger.warning('Could not parse the SAIGE version from the null-model log.')
         return version
 
     def get_inverse_normalize_status(null_glmm_log):
@@ -410,7 +428,7 @@ def load_gene_data(directory: str,
                     try:
                         status = f.readline().strip().split()[1]
                     except:
-                        logger.warning(f'Could not load inv_norm status from {line} in {null_glmm_log}.')
+                        logger.warning('Could not parse inverse-normalization status from the null-model log.')
         return status.capitalize()
 
     def parse_log_p_value(x):
@@ -512,7 +530,7 @@ def load_variant_data(directory: str,
                                 heritability = tau / (tau + math.pi ** 2 / 3)
                             break
                         except:
-                            logger.warn(f'Could not load heritability from {line}.')
+                            logger.warn('Could not parse heritability from the SAIGE log.')
         return heritability
 
     def get_saige_version_from_log(null_glmm_log):
@@ -525,7 +543,7 @@ def load_variant_data(directory: str,
                         packages = line2.strip().split()
                         version = [x for x in packages if 'SAIGE' in x][0]
                     except:
-                        logger.warning(f'Could not load version number from {line2} in {null_glmm_log}.')
+                        logger.warning('Could not parse the SAIGE version from the null-model log.')
         return version
 
     def get_inverse_normalize_status(null_glmm_log):
@@ -536,7 +554,7 @@ def load_variant_data(directory: str,
                     try:
                         status = f.readline().strip().split()[1]
                     except:
-                        logger.warning(f'Could not load inv_norm status from {line} in {null_glmm_log}.')
+                        logger.warning('Could not parse inverse-normalization status from the null-model log.')
         return status.capitalize()
 
     def parse_log_p_value(x):
@@ -640,32 +658,7 @@ def run_saige(
     add_suffix: str = "",
     pgen: bool = False,
 ):
-    """
-    Change log:
-    use_bgen and log_pvalue are defaults now
-    - Removed --IsOutputlogPforSingle, --sparseSigmaFile, --IsOutputPvalueNAinGroupTestforBinary, IsOutputBETASEinBurdenTest, IsOutputAFinCaseCtrl
-    - Added --sparseGRMFile, --sparseGRMSampleIDFile, --is_fastTest, --is_output_markerList_in_groupTest
-    - Changed --maxMAFforGroupTest to --maxMAF_in_groupTest, --IsSingleVarinGroupTest to --is_single_in_groupTest
-    :param p:
-    :param output_root:
-    :param model_file:
-    :param variance_ratio_file:
-    :param sparse_grm_file:
-    :param bgen_file:
-    :param samples_file:
-    :param docker_image:
-    :param group_file:
-    :param use_bgen:
-    :param trait_type:
-    :param chrom:
-    :param min_mac:
-    :param min_maf:
-    :param max_maf_for_group:
-    :param memory:
-    :param storage:
-    :param add_suffix:
-    :return:
-    """
+    """Create a SAIGE association-testing job with optional gene groups."""
     MKL_OFF = "export MKL_NUM_THREADS=1; export MKL_DYNAMIC=false; export OMP_NUM_THREADS=1; export OMP_DYNAMIC=false; "
     analysis_type = "gene" if group_file is not None else "variant"
     run_saige_task: Job = (
@@ -767,29 +760,7 @@ def fit_null_glmm(
     memory: str = "60G",
     non_pre_emptible: bool = False,
 ):
-    """
-    Change log:
-    - Removed --minCovariateCount, sparseSigma output
-    - Added --useSparseGRMforVarRatio, --useSparseGRMtoFitNULL
-    :param p:
-    :param output_root:
-    :param phenoname:
-    :param pheno_file:
-    :param sex_tag:
-    :param trait_type:
-    :param covariates:
-    :param plink_file_root:
-    :param docker_image:
-    :param sparse_grm:
-    :param sparse_grm_extension:
-    :param inv_normalize:
-    :param skip_model_fitting:
-    :param n_threads:
-    :param storage:
-    :param memory:
-    :param non_pre_emptible:
-    :return:
-    """
+    """Create a SAIGE null-model job using the supplied phenotype and GRM."""
 
     pheno_col = "value" if trait_type != 'survival' else "secondEvent"
     user_id_col = "userId" if phenoname.startswith('random') else "person_id"
@@ -1257,7 +1228,7 @@ def main(args):
 
     if not args.dataproc:
         backend = hb.ServiceBackend(
-            billing_project="all-by-aou", remote_tmpdir=TMP_BUCKET
+            billing_project=BILLING_PROJECT, remote_tmpdir=TMP_BUCKET
         )
 
     if args.export_phenos:
@@ -1387,6 +1358,57 @@ def main(args):
                 phenos_to_run_by_ancestry['full'] = None
                 phenos_to_run = phenos_to_run_by_ancestry[ancestry.lower()]
 
+            # Explicit phenotype lists can contain traits that were not exported
+            # for every ancestry. Only submit jobs for phenotype TSVs that exist.
+            # Case counting is optional and is performed only when --min-cases is
+            # explicitly requested.
+            retained_phenos = []
+            excluded_phenos = []
+            for phenoname in phenos_to_run:
+                phenotype_path = (
+                    f'{ANALYSIS_BUCKET}/pheno_file'
+                    f'{"" if not args.misc_test else "_misc"}/'
+                    f'{ancestry.upper()}/phenotype_{phenoname}{sex_tag}.tsv'
+                )
+                if not hfs.exists(phenotype_path):
+                    excluded_phenos.append((phenoname, None, 'missing phenotype file'))
+                    continue
+
+                if args.min_cases is None:
+                    retained_phenos.append(phenoname)
+                    continue
+
+                phenotype_ht = hl.import_table(
+                    phenotype_path,
+                    delimiter='\t',
+                    types={'value': hl.tint32},
+                )
+                n_cases = phenotype_ht.aggregate(
+                    hl.agg.count_where(phenotype_ht.value == 1)
+                )
+                if n_cases >= args.min_cases:
+                    retained_phenos.append(phenoname)
+                else:
+                    excluded_phenos.append((phenoname, n_cases, 'below threshold'))
+
+            if args.min_cases is None:
+                print(
+                    f'[{ancestry.upper()}] Retained {len(retained_phenos)}/'
+                    f'{len(phenos_to_run)} phenotypes with available phenotype files'
+                )
+            else:
+                print(
+                    f'[{ancestry.upper()}] Retained {len(retained_phenos)}/'
+                    f'{len(phenos_to_run)} available phenotypes with '
+                    f'n_cases >= {args.min_cases}'
+                )
+            for phenoname, n_cases, reason in excluded_phenos:
+                print(
+                    f'[{ancestry.upper()}] EXCLUDE {phenoname}: '
+                    f'n_cases={n_cases}; {reason}'
+                )
+            phenos_to_run = retained_phenos
+
             b = hb.Batch(
                 name=f"saige_{analysis_type}_aou_{ancestry}{sex_tag}",
                 backend=backend,
@@ -1501,7 +1523,7 @@ def main(args):
                         variance_ratio_file = fit_null_task.null_glmm[f"varianceRatio.txt"]
 
                     null_models[f'{phenoname}{sex_tag}'] = (model_file, variance_ratio_file)
-                else:
+                if len(phenos_to_run) == 0:
                     print('No phenotype loaded...')
 
             if not args.skip_bgen or not args.skip_saige:
@@ -1943,13 +1965,32 @@ def main(args):
         print(f'Sex tag: {sex_tag}')
         print(f'Result type: {result_type}')
 
-        def run_meta_analysis_ht(pheno:str, table_name:str=table_name, analysis_type:str=analysis_type, overwrite:bool=True):
+        def run_meta_analysis_ht(pheno:str, input_bucket:str, ancestries:str, table_name:str=table_name, analysis_type:str=analysis_type, overwrite:bool=True):
             # hl.experimental.init(backend='batch', app_name=f'meta_analysis_ht_{pheno}_{table_name}_QoBiB')
 
+            requested_ancestries = {
+                ancestry.strip().upper()
+                for ancestry in ancestries.split(',')
+                if ancestry.strip()
+            }
             paths = hl.hadoop_ls(
-                f'{ANALYSIS_BUCKET}/ht_results/*/phenotype_{pheno}'
+                f'{input_bucket}/ht_results/*/phenotype_{pheno}'
             )
-            paths = [path['path'] for path in paths if('ALL' not in path['path']) and ('META' not in path['path']) and (path['is_dir']) and (path['path'].endswith(f'{table_name}.ht'))]
+            paths = sorted(
+                path['path']
+                for path in paths
+                if ('ALL' not in path['path'])
+                and ('META' not in path['path'])
+                and path['is_dir']
+                and path['path'].endswith(f'{table_name}.ht')
+                and path['path'].split('/')[-3].upper() in requested_ancestries
+            )
+            if not paths:
+                raise FileNotFoundError(
+                    f'No {table_name} tables found for {pheno} in '
+                    f'{input_bucket}/ht_results for ancestries '
+                    f'{sorted(requested_ancestries)}'
+                )
             meta_ancestry = [path.split('/')[-3].upper() for path in paths]
             ht = hl.read_table(paths[0])
             ht = ht.annotate(ancestry = meta_ancestry[0])
@@ -2074,9 +2115,17 @@ def main(args):
                         ht = ht.annotate(
                             **{beta_field: hl.int(hl.is_defined(ht[p_field]))})
                     ht = ht.annotate(**{f'weighted_Z_numerator_{test}': (hl.sqrt(ht.two_pq)*hl.sqrt(ht.Neff) * (-hl.qnorm(ht[p_field])) * hl.sign(ht[beta_field]))})
+                    count_aggs = {
+                        'interval': hl.agg.collect(ht.interval),
+                        'MAC': hl.agg.sum(ht.MAC),
+                    }
+                    if {'MAC_case', 'MAC_control'}.issubset(set(ht.row.dtype.fields)):
+                        count_aggs.update({
+                            'MAC_case': hl.agg.sum(ht.MAC_case),
+                            'MAC_control': hl.agg.sum(ht.MAC_control),
+                        })
                     meta_ht = ht.group_by('gene_id', 'gene_symbol', 'annotation', 'max_MAF').aggregate(
-                        interval=hl.agg.collect(ht.interval),
-                        MAC=hl.agg.sum(ht.MAC),
+                        **count_aggs,
                         **{f'META_Stats_{test}': hl.agg.sum(ht[f'weighted_Z_numerator_{test}']) / (hl.sqrt(hl.agg.sum(ht.Neff*ht.two_pq)))},
                     )
 
@@ -2091,11 +2140,13 @@ def main(args):
                 meta_ht1 = _stouffer_test(ht, 'SKATO')
                 meta_ht1 = meta_ht1.checkpoint(f'{TMP_BUCKET}/meta_tmp_{pheno}_SKATO_{test_type}_{result_type}_{timestamp}_12345.ht')
                 meta_ht1.show(20)
-                meta_ht2 = _stouffer_test(ht, 'SKAT').drop('interval', 'MAC')
+                meta_ht2 = _stouffer_test(ht, 'SKAT')
+                meta_ht2 = meta_ht2.drop(*[field for field in ['interval', 'MAC', 'MAC_case', 'MAC_control'] if field in set(meta_ht2.row.dtype.fields)])
                 meta_ht2 = meta_ht2.checkpoint(
                     f'{TMP_BUCKET}/meta_tmp_{pheno}_SKAT_{test_type}_{result_type}_{timestamp}_12345.ht')
                 meta_ht2.show(20)
-                meta_ht3 = _stouffer_test(ht, 'Burden').drop('interval', 'MAC')
+                meta_ht3 = _stouffer_test(ht, 'Burden')
+                meta_ht3 = meta_ht3.drop(*[field for field in ['interval', 'MAC', 'MAC_case', 'MAC_control'] if field in set(meta_ht3.row.dtype.fields)])
                 meta_ht3 = meta_ht3.checkpoint(
                     f'{TMP_BUCKET}/meta_tmp_{pheno}_Burden_{test_type}_{result_type}_{timestamp}_12345.ht')
                 meta_ht3.show(20)
@@ -2115,9 +2166,12 @@ def main(args):
             else:
                 meta_ht = meta_ht.annotate(CHR=meta_ht.locus.contig, POS=meta_ht.locus.position)
             meta_ht = meta_ht.annotate_globals(phenoname=pheno)
-            meta_path = f'{ANALYSIS_BUCKET}/ht_results/META/phenotype_{pheno}/{table_name}.ht'
+            meta_output_bucket = RESULTS_BUCKET if args.meta_to_results_bucket else ANALYSIS_BUCKET
+            meta_path = f'{meta_output_bucket}/ht_results/META/phenotype_{pheno}/{table_name}.ht'
+            # if args.meta_to_results_bucket:
+            #     backup_ht_if_exists(meta_path, reason='meta_rebuild')
             meta_ht = meta_ht.checkpoint(meta_path, overwrite=overwrite)
-            meta_ht.export(meta_path.replace('.ht', '.txt.bgz'))
+            # meta_ht.export(meta_path.replace('.ht', '.txt.bgz'))
             if analysis_type == 'gene':
                 print(meta_ht.aggregate(hl.agg.counter(meta_ht.annotation)))
             meta_ht.describe()
@@ -2126,7 +2180,7 @@ def main(args):
 
         if not args.dataproc:
             backend = hb.ServiceBackend(
-                billing_project="all-by-aou",
+                billing_project=BILLING_PROJECT,
                 remote_tmpdir='gs://aou_tmp/v8'
             )
 
@@ -2144,10 +2198,14 @@ def main(args):
         else:
             phenos_to_run_by_pop = read_pickle_dict(f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_dict_{args.sex}.dict')
             phenotypes = phenos_to_run_by_pop['meta']
+        meta_output_bucket = RESULTS_BUCKET if args.meta_to_results_bucket else ANALYSIS_BUCKET
         for pheno in tqdm(phenotypes[args.meta_idx*361:min(args.meta_idx*361+361, len(phenotypes))]):
+        # for pheno in tqdm(phenotypes):
             print(pheno)
+            if pheno in ['PP_928.1', 'PP_932.11']:
+                continue
             j = None
-            if not hl.hadoop_exists(f'{ANALYSIS_BUCKET}/ht_results/META/phenotype_{pheno}{sex_tag}/{table_name}.ht/_SUCCESS') or args.overwrite_meta:
+            if not hl.hadoop_exists(f'{meta_output_bucket}/ht_results/META/phenotype_{pheno}{sex_tag}/{table_name}.ht/_SUCCESS') or args.overwrite_meta:
                 if not args.dataproc:
                     def new_query_in_batch_job(b: Batch, name: str, env: dict[str, str] | None = None) -> Job:
                         # creates a query-on-batch job in the current batch
@@ -2188,30 +2246,62 @@ def main(args):
                         j.memory('100G')
                     j.spot(True)
                     j.env('HAIL_QUERY_BACKEND', 'batch')    
-                    j.env('HAIL_BATCH_BILLING_PROJECT', 'all-by-aou')
+                    j.env('HAIL_BATCH_BILLING_PROJECT', BILLING_PROJECT)
                     j.env('HAIL_BATCH_REMOTE_TMPDIR', 'gs://aou_tmp/v8')
                     j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 100g --executor-memory 100g pyspark-shell')
                     j.call(run_meta_analysis_ht,
                         pheno=f'{pheno}{sex_tag}',
+                        input_bucket=args.meta_input_bucket,
+                        ancestries=args.ancestries,
                         table_name=table_name,
                         analysis_type=analysis_type,
                         overwrite= True
                         )
                 else:
+                    output_path = (
+                        f'{meta_output_bucket}/ht_results/META/phenotype_{pheno}/{table_name}.ht'
+                    )
+
+                    success_path = f'{output_path}/_SUCCESS'
+
+                    # Quantitative traits: completed table is enough
+                    if pheno in quantitative_traits and hl.hadoop_exists(success_path):
+                        continue
+
+                    # For other traits, check whether the completed table
+                    # already contains the required MAC fields
+                    if hl.hadoop_exists(success_path):
+                        try:
+                            ht = hl.read_table(output_path)
+                            print(ht._force_count())
+
+                            if {'MAC_case', 'MAC_control'}.issubset(ht.row.dtype.fields):
+                                print(
+                                    f'------------------MAC_case and MAC_control '
+                                    f'are already added to {pheno}: SKIP---------'
+                                )
+                                continue
+
+                        except Exception as e:
+                            print(f'Existing table for {pheno} could not be validated: {e}')
+
+                    # Missing, incomplete, or outdated result -> rerun
                     run_meta_analysis_ht(
                         pheno=f'{pheno}{sex_tag}',
+                        input_bucket=args.meta_input_bucket,
+                        ancestries=args.ancestries,
                         table_name=table_name,
                         analysis_type=analysis_type,
-                        overwrite= True
-                        )
-            if ((analysis_type == 'variant') and (not hl.hadoop_exists(f"{ANALYSIS_BUCKET}/ht_results/META/phenotype_{pheno}/{table_name}_{'exact' if analysis_type == 'gene' else 'approx_cdf'}_expected_p.txt.bgz") or args.overwrite_meta)) or \
-            ((analysis_type == 'gene') and (not hl.hadoop_exists(f"{ANALYSIS_BUCKET}/ht_results/META/phenotype_{pheno}/{table_name}_{'exact' if analysis_type == 'gene' else 'approx_cdf'}_expected_p.ht/_SUCCESS") or args.overwrite_meta)):
+                        overwrite=True
+                    )
+            if ((analysis_type == 'variant') and (not hl.hadoop_exists(f"{meta_output_bucket}/ht_results/META/phenotype_{pheno}/{table_name}_{'exact' if analysis_type == 'gene' else 'approx_cdf'}_expected_p.txt.bgz") or args.overwrite_meta)) or \
+            ((analysis_type == 'gene') and (not hl.hadoop_exists(f"{meta_output_bucket}/ht_results/META/phenotype_{pheno}/{table_name}_{'exact' if analysis_type == 'gene' else 'approx_cdf'}_expected_p.ht/_SUCCESS") or args.overwrite_meta)):
                 if not args.dataproc:
                     j2 = b.new_python_job(name=f"aou_{pheno}_{table_name}_expected_p")
                     j2.image("hailgenetics/hail:0.2.133-py3.11")
                     j2.storage("20G")
                     j2.env('HAIL_QUERY_BACKEND', 'batch')    
-                    j2.env('HAIL_BATCH_BILLING_PROJECT', 'all-by-aou')
+                    j2.env('HAIL_BATCH_BILLING_PROJECT', BILLING_PROJECT)
                     j2.env('HAIL_BATCH_REMOTE_TMPDIR', 'gs://aou_tmp/v8')
                     j2.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 100g --executor-memory 100g pyspark-shell')
                     if j is not None:
@@ -2222,7 +2312,8 @@ def main(args):
                             table_name=table_name,
                             analysis_type=analysis_type,
                             method = 'exact' if analysis_type == 'gene' else 'approx_cdf',
-                            overwrite = True
+                            overwrite = True,
+                            output_bucket=meta_output_bucket
                             )
                 else:
                     create_expected_p_ht(
@@ -2231,7 +2322,8 @@ def main(args):
                             table_name=table_name,
                             analysis_type=analysis_type,
                             method = 'exact' if analysis_type == 'gene' else 'approx_cdf',
-                            overwrite = True
+                            overwrite = True,
+                            output_bucket=meta_output_bucket
                             )
                 if args.test:
                     break
@@ -2303,6 +2395,16 @@ if __name__ == "__main__":
         help="Comma-separated list of phenotype names"
     )
     parser.add_argument(
+        "--min-cases",
+        type=int,
+        default=None,
+        help=(
+            "Before creating any association jobs, count value == 1 in each "
+            "ancestry-specific exported phenotype TSV and retain only phenotypes "
+            "with at least this many cases"
+        ),
+    )
+    parser.add_argument(
         "--groups",
         help="Comma-separated list of functional groups used for gene-based test ",
         default="pLoF,missenseLC,synonymous,pLoF:missenseLC",
@@ -2347,6 +2449,16 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--overwrite-meta", help="Overwrite meta HT", action="store_true"
+    )
+    parser.add_argument(
+        "--meta-to-results-bucket",
+        help="Write rebuilt META HTs to gs://aou_results/414k instead of gs://aou_analysis/v8.",
+        action="store_true",
+    )
+    parser.add_argument(
+        "--meta-input-bucket",
+        help="Bucket containing the ancestry-specific ht_results directories",
+        default=RESULTS_BUCKET,
     )
     parser.add_argument(
         "--highmem", help="Use high memory", action="store_true"

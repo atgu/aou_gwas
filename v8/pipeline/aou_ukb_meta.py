@@ -1,7 +1,9 @@
 import argparse
 import hail as hl
 import hailtop.batch as hb
+import hailtop.fs as hfs
 import pickle, os
+import json
 
 ANALYSIS_BUCKET = 'gs://aou_analysis/v8'
 TMP_BUCKET = 'gs://aou_tmp/biobank_meta'
@@ -17,6 +19,26 @@ AOU_GENE_MT = 'gs://aou_results/414k/mt_results/META_gene.mt'
 AOU_EUR_GENE_MT = 'gs://aou_results/414k/mt_results/EUR_gene.mt'
 GENEBASS_PHENO_MAP_TSV = 'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_ukb_matched_all_phenotype_v8.csv'
 PANUKB_PHENO_MAP_TSV = 'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_pan_ukb_matched_all_phenotype_v8.csv'
+
+def checkpoint_or_read_completed(mt, path):
+    """Reuse a completed checkpoint; overwrite stale partial output from cancelled jobs."""
+    if hfs.exists(f'{path}/_SUCCESS'):
+        return hl.read_matrix_table(path)
+    return mt.checkpoint(path, overwrite=True)
+
+def panukb_meta_pvalue_to_raw(pvalue):
+    """Convert Pan-UKB meta-analysis Pvalue to raw P.
+
+    The current gs://ukb-diverse-pops-public/sumstats_release/meta_analysis.mt Pvalue field is
+    already raw P. Keep defensive support for older/non-current encodings: negative values are
+    interpreted as ln(P), and values above 1 are interpreted as -log10(P).
+    """
+    return (
+        hl.case()
+        .when(pvalue < 0, hl.exp(pvalue))
+        .when(pvalue <= 1, pvalue)
+        .default(hl.exp(-hl.log(10) * pvalue))
+    )
 
 def format_aou_genome_variant_mt(mt):
     v8_pheno_map = hl.import_table(PANUKB_PHENO_MAP_TSV, delimiter='\t')
@@ -53,7 +75,7 @@ def add_liftover_rg37_to_rg38_mt(mt: hl.MatrixTable):
         )
     mt = mt.annotate_rows(new_locus=hl.liftover(mt.locus, "GRCh38"))
     mt = mt.filter_rows(hl.is_defined(mt.new_locus))
-    mt = mt.checkpoint('gs://aou_tmp/v8/pan_ukb_grch38_lifted_no_h2_qc.mt', overwrite=True)
+    mt = checkpoint_or_read_completed(mt, 'gs://aou_tmp/v8/pan_ukb_grch38_lifted_no_h2_qc.mt')
     mt = mt.key_rows_by(locus=mt.new_locus, alleles=mt.alleles)
     mt = mt.drop('new_locus')
     return mt
@@ -62,7 +84,7 @@ def format_ukb_genome_variant_mt(mt):
     v8_pheno_map = hl.import_table(PANUKB_PHENO_MAP_TSV, delimiter='\t')
     ht = v8_pheno_map.key_by('ukb_phenocode')
     mt = add_liftover_rg37_to_rg38_mt(mt)
-    mt = mt.checkpoint('gs://aou_tmp/v8/pan_ukb_grch38_no_h2_qc.mt', overwrite=True)
+    mt = checkpoint_or_read_completed(mt, 'gs://aou_tmp/v8/pan_ukb_grch38_no_h2_qc.mt')
     mt = mt.key_cols_by(ukb_phenocode = mt.phenocode)
     mt = mt.annotate_cols(**ht[mt.col_key],
                           N = mt.meta_analysis_data[0].n_cases + mt.meta_analysis_data[0].n_controls) 
@@ -72,7 +94,7 @@ def format_ukb_genome_variant_mt(mt):
     mt = mt.select_entries(
         BETA = mt.meta_analysis[0].BETA,
         SE = mt.meta_analysis[0].SE,
-        Pvalue = 10**(-mt.meta_analysis[0].Pvalue),
+        Pvalue = panukb_meta_pvalue_to_raw(mt.meta_analysis[0].Pvalue),
         AF_cases = mt.meta_analysis[0]['AF_Cases'],
         AF_controls = mt.meta_analysis[0]['AF_Controls'],
         AF_Allele2 = mt.meta_analysis[0].AF_Allele2
@@ -379,7 +401,7 @@ def run_single_meta_analysis_ht(aou_ht_path:str, ukb_ht_path:str, aou_pheno:str,
         ukb_ht = ukb_ht.select('BETA', 'SE', 'Pvalue', 'AC_Allele2', 'N', 'N_case', 'N_ctrl', 'AC_case', 'AC_ctrl')
     ht = aou_ht.union(ukb_ht)
     path = f'{ANALYSIS_BUCKET}/ht_results/aou_ukb_META/phenotype_{aou_pheno}_{ukb_pheno}_{table_name}_raw.ht'
-    overwrite = not hl.hadoop_exists(f'{path}/_SUCCESS')
+    overwrite = not hfs.exists(f'{path}/_SUCCESS')
     ht = ht.checkpoint(path, overwrite=overwrite, _read_if_exists=not overwrite)
     if analysis_type == 'gene':
         P_FIELDS = ['Pvalue', 'Pvalue_Burden', 'Pvalue_SKAT']
@@ -502,16 +524,56 @@ def run_single_meta_analysis_ht(aou_ht_path:str, ukb_ht_path:str, aou_pheno:str,
     # print(meta_ht.summarize())
     return meta_ht
 
+def read_repaired_aou_gene(args, ancestry):
+    """Restore publication metadata and coverage QC on the repaired raw MTs."""
+    mt = hl.read_matrix_table(f'{args.aou_gene_mt_root.rstrip("/")}/{ancestry}_gene.mt')
+    pheno = hl.read_table(args.gene_phenotype_ht)
+    pheno = pheno.filter((pheno.ancestry == ancestry) & (pheno.pheno_sex == 'both'))
+    pheno = pheno.key_by('phenoname').select('description', 'n_cases', 'n_controls')
+    mt = mt.annotate_cols(**pheno[mt.col_key])
+    mt = mt.annotate_cols(n_controls=hl.or_else(mt.n_controls, 0))
+    # These exclusions were already applied to the old publication MTs.
+    mt = mt.filter_cols(~hl.literal(['PP_928.1', 'PP_932.11']).contains(mt.phenoname))
+    mt = mt.annotate_cols(hq_pheno=~hl.literal(
+        ['3011099', '3046664', '3013861', '3052648', '3045792_3016921']).contains(mt.phenoname))
+    if args.qc_results:
+        qc = hl.read_table(args.gene_qc_ht)
+        coverage = hl.case()
+        for maf in [0.01, 0.001, 0.0001]:
+            coverage = coverage.when(mt.max_MAF == maf,
+                qc[mt.gene_id, mt.gene_symbol, mt.annotation][f'mean_coverage_{maf}'])
+        mt = mt.annotate_rows(hq_coverage=coverage.or_missing() > 10)
+    return mt
+
+
+def merge_gene_cohorts(aou, ukb):
+    """Keep cohort arrays in explicit AoU, UKB order after grouping columns."""
+    for name, mt in [('AoU', aou), ('UKB', ukb)]:
+        cols = mt.cols()
+        counts = cols.group_by(cols.phenoname).aggregate(n=hl.agg.count())
+        if counts.filter(counts.n > 1).count():
+            raise ValueError(f'Duplicate mapped phenotype columns in {name}')
+    aou = aou.annotate_cols(_cohort='AoU')
+    ukb = ukb.annotate_cols(_cohort='UKB')
+    mt = aou.union_cols(ukb, row_join_type='outer').collect_cols_by_key()
+    mt = mt.filter_cols(hl.len(mt._cohort) == 2)
+    mt = mt.annotate_cols(_order=hl.sorted(hl.range(2), key=lambda i: mt._cohort[i]))
+    mt = mt.select_entries(**{name: mt._order.map(lambda i: mt[name][i]) for name in mt.entry})
+    mt = mt.select_cols(**{name: mt._order.map(lambda i: mt[name][i])
+                           for name in mt.col_value if name not in {'_order', '_cohort'}})
+    return mt
+
+
 def main(args):
     print('='*60)
     print(f'AoU x UKB cross-biobank meta-analysis')
     print(f'Analysis type: {args.analysis_type}')
     print('='*60)
 
-    hl.init(
-        tmp_dir=TMP_BUCKET,
-        default_reference='GRCh38',
-    )
+    if args.analysis_type == 'gene':
+        hl.init()
+    else:
+        hl.init(tmp_dir=TMP_BUCKET, default_reference='GRCh38')
     table_name = args.table_name
     qc_tag = '' if not args.qc_results else '_QC'
     pan_ukb_qc_tag = '' if args.pan_ukb_h2_qc else '_non_h2_qc'
@@ -591,9 +653,42 @@ def main(args):
         print('STAGE: Gene-level meta-analysis')
         print('='*60)
         maxmaf = args.maxmaf
+        gene_root = args.gene_output_root.rstrip('/')
+        if gene_root in {args.aou_gene_mt_root.rstrip('/'), args.ukb_gene_cache_root.rstrip('/')}:
+            raise ValueError('Gene output root must be separate from AoU inputs and historical UKB cache')
+        identity = dict(aou_gene_mt_root=args.aou_gene_mt_root,
+                        gene_qc_ht=args.gene_qc_ht, phenotype_ht=args.gene_phenotype_ht,
+                        phenotype_map=GENEBASS_PHENO_MAP_TSV, ukb_cache_root=args.ukb_gene_cache_root,
+                        qc_results=args.qc_results, qc_meta_results=args.qc_meta_results,
+                        maxmaf=maxmaf, implementation='chunkfix_revision_v1')
+        meta_qc_suffix = '_META_QCed' if args.qc_meta_results else ''
+        manifest = f'{gene_root}/aou_ukb_meta_{maxmaf}{qc_tag}{meta_qc_suffix}.source.json'
+        if hfs.exists(manifest):
+            with hfs.open(manifest) as stream:
+                if json.load(stream) != identity:
+                    raise ValueError('Source/settings differ from existing exports; choose a new output root')
+        else:
+            with hfs.open(manifest, 'w') as stream:
+                json.dump(identity, stream, indent=2)
+        if args.overwrite:
+            args.overwrite_aou_eur_gene = args.overwrite_aou_gene = True
+            args.overwrite_merge_eur_gene = args.overwrite_merge_gene = True
+            args.overwrite_meta_gene = args.overwrite_processed_meta_gene = True
+        ukb_path = f'{gene_root}/ukb_gene_formatted_eur{qc_tag}.mt'
+        cached_ukb = f'{args.ukb_gene_cache_root.rstrip("/")}/ukb_gene_formatted_eur{qc_tag}.mt'
+        if (not args.overwrite_ukb_gene and not hfs.exists(ukb_path + '/_SUCCESS')
+                and hfs.exists(cached_ukb + '/_SUCCESS')):
+            ukb_path = cached_ukb
+        # A changed ancestor invalidates its downstream products.
+        args.overwrite_merge_eur_gene |= args.overwrite_aou_eur_gene or args.overwrite_ukb_gene
+        args.overwrite_merge_gene |= args.overwrite_aou_gene or args.overwrite_ukb_gene
+        args.overwrite_meta_gene |= args.overwrite_merge_gene
+        args.overwrite_processed_meta_gene |= args.overwrite_meta_gene
 
-        path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ukb_gene_formatted_eur{qc_tag}.mt'
-        if args.overwrite_ukb_gene or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        path = ukb_path
+        if args.overwrite_ukb_gene or not hfs.exists(f'{path}/_SUCCESS'):
+            args.overwrite_merge_eur_gene = args.overwrite_merge_gene = True
+            args.overwrite_meta_gene = args.overwrite_processed_meta_gene = True
             print('\n  Reformatting UKB Genebass gene-level MT...')
             ukb_mt = hl.read_matrix_table(UKB_GENE_MT)
             if args.qc_results:
@@ -618,10 +713,11 @@ def main(args):
             ukb_mt.describe()
             print(f'  UKB Genebass gene MT count: {ukb_mt.count()}')
 
-        path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_eur_gene_formatted_0.01{qc_tag}.mt'
-        if args.overwrite_aou_eur_gene or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        path = f'{gene_root}/aou_eur_gene_formatted_0.01{qc_tag}.mt'
+        if args.overwrite_aou_eur_gene or not hfs.exists(f'{path}/_SUCCESS'):
+            args.overwrite_merge_eur_gene = True
             print('\n  Reformatting AoU EUR gene-level MT...')
-            aou_eur_mt = hl.read_matrix_table(AOU_EUR_GENE_MT)
+            aou_eur_mt = read_repaired_aou_gene(args, 'EUR')
             if args.qc_results:
                 aou_eur_mt = aou_eur_mt.filter_rows(aou_eur_mt.hq_coverage)
                 aou_eur_mt = aou_eur_mt.filter_cols(aou_eur_mt.hq_pheno)
@@ -632,12 +728,13 @@ def main(args):
             aou_eur_mt.describe()
             print(f'  AoU EUR gene MT count: {aou_eur_mt.count()}')
 
-        path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_gene_formatted_{maxmaf}{qc_tag}.mt'
-        if args.overwrite_aou_gene or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        path = f'{gene_root}/aou_gene_formatted_{maxmaf}{qc_tag}.mt'
+        if args.overwrite_aou_gene or not hfs.exists(f'{path}/_SUCCESS'):
+            args.overwrite_merge_gene = args.overwrite_meta_gene = args.overwrite_processed_meta_gene = True
             print(f'\n  Reformatting AoU meta gene-level MT (maxMAF={maxmaf})...')
-            aou_mt = hl.read_matrix_table(AOU_GENE_MT)
+            aou_mt = read_repaired_aou_gene(args, 'META')
             if args.qc_results:
-                aou_mt = aou_mt.filter_rows(aou_mt.quality_flags.hq_coverage)
+                aou_mt = aou_mt.filter_rows(aou_mt.hq_coverage)
                 aou_mt = aou_mt.filter_cols(aou_mt.hq_pheno)
                 # aou_mt = aou_mt.filter_entries(aou_mt.hq_exp_CAC)
             aou_mt = format_aou_gene_meta_mt(aou_mt, maxmaf=maxmaf)
@@ -646,39 +743,37 @@ def main(args):
             aou_mt.describe()
             print(f'  AoU meta gene MT (maxMAF={maxmaf}) count: {aou_mt.count()}')
 
-        path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/full_eur_gene_formatted_0.01{qc_tag}.mt'
-        if args.overwrite_merge_eur_gene or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        path = f'{gene_root}/full_eur_gene_formatted_0.01{qc_tag}.mt'
+        if args.overwrite_merge_eur_gene or not hfs.exists(f'{path}/_SUCCESS'):
             print('\n  Merging AoU EUR + UKB gene-level MTs...')
-            aou_eur_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_eur_gene_formatted_0.01{qc_tag}.mt')
-            ukb_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ukb_gene_formatted_eur{qc_tag}.mt')
+            aou_eur_mt = hl.read_matrix_table(f'{gene_root}/aou_eur_gene_formatted_0.01{qc_tag}.mt')
+            ukb_mt = hl.read_matrix_table(ukb_path)
             ukb_mt = ukb_mt.select_entries('Pvalue_Burden', 'BETA_Burden', 'SE_Burden')
-            mt = aou_eur_mt.union_cols(ukb_mt, row_join_type='outer')
-            mt = mt.collect_cols_by_key()
-            mt = mt.filter_cols(hl.len(mt.Neff) == 2)
+            mt = merge_gene_cohorts(aou_eur_mt, ukb_mt)
             mt.describe()
             overwrite = True
             mt = mt.checkpoint(path, _read_if_exists=not overwrite, overwrite=overwrite)
             mt.describe()
             print(f'  Merged EUR gene MT count: {mt.count()}')
 
-        path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/full_gene_formatted_{maxmaf}{qc_tag}.mt'
-        if args.overwrite_merge_gene or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        path = f'{gene_root}/full_gene_formatted_{maxmaf}{qc_tag}.mt'
+        if args.overwrite_merge_gene or not hfs.exists(f'{path}/_SUCCESS'):
+            args.overwrite_meta_gene = args.overwrite_processed_meta_gene = True
             print(f'\n  Merging AoU meta + UKB gene-level MTs (maxMAF={maxmaf})...')
-            aou_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_gene_formatted_{maxmaf}{qc_tag}.mt')
-            ukb_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ukb_gene_formatted_eur{qc_tag}.mt')
-            mt = aou_mt.union_cols(ukb_mt.drop('SE_Burden'), row_join_type='outer')
-            mt = mt.collect_cols_by_key()
-            mt = mt.filter_cols(hl.len(mt.Neff) == 2)
+            aou_mt = hl.read_matrix_table(f'{gene_root}/aou_gene_formatted_{maxmaf}{qc_tag}.mt')
+            ukb_mt = hl.read_matrix_table(ukb_path)
+            mt = merge_gene_cohorts(aou_mt, ukb_mt.drop('SE_Burden'))
             mt.describe()
             overwrite = True
             mt = mt.checkpoint(path, overwrite=overwrite)
             mt.describe()
             print(f'  Merged meta gene MT (maxMAF={maxmaf}) count: {mt.count()}')
 
-        path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/META_gene_aou_ukb_{maxmaf}{qc_tag}.mt'
-        if args.overwrite_meta_gene or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        path = f'{gene_root}/META_gene_aou_ukb_{maxmaf}{qc_tag}.mt'
+        if args.overwrite_meta_gene or not hfs.exists(f'{path}/_SUCCESS'):
+            args.overwrite_processed_meta_gene = True
             print(f'\n  Running Stouffer meta-analysis (maxMAF={maxmaf})...')
-            mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/full_gene_formatted_{maxmaf}{qc_tag}.mt')
+            mt = hl.read_matrix_table(f'{gene_root}/full_gene_formatted_{maxmaf}{qc_tag}.mt')
             mt = run_stouffer_mt(mt)
             overwrite = True
             mt = mt.checkpoint(path, _read_if_exists=not overwrite, overwrite=overwrite)
@@ -686,47 +781,60 @@ def main(args):
             print(f'  Gene meta-analysis (maxMAF={maxmaf}) count: {mt.count()}')
 
         meta_result_qc_tag = '' if not args.qc_meta_results else '_META_QCed'
-        path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/significant_in_meta_only_{maxmaf}{qc_tag}{meta_result_qc_tag}.txt.bgz'
-        if args.overwrite_processed_meta_gene or not hl.hadoop_exists(f'{path}'):
+        path = f'{gene_root}/significant_in_meta_only_{maxmaf}{qc_tag}{meta_result_qc_tag}.txt.bgz'
+        any_path = f'{gene_root}/significant_in_any_burden_{maxmaf}{qc_tag}{meta_result_qc_tag}.txt.bgz'
+        if args.overwrite_processed_meta_gene or not hfs.exists(path) or not hfs.exists(any_path):
             print(f'\n  Identifying significant-in-meta-only results (maxMAF={maxmaf})...')
-            meta_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/META_gene_aou_ukb_{maxmaf}{qc_tag}.mt')          
+            meta_mt = hl.read_matrix_table(f'{gene_root}/META_gene_aou_ukb_{maxmaf}{qc_tag}.mt')
             if args.qc_meta_results:
                 meta_mt = meta_mt.annotate_entries(meta_CAC = hl.sum(hl.map(lambda caf, n_cases: caf * n_cases, meta_mt.CAF, meta_mt.n_cases)))
                 meta_mt = meta_mt.filter_entries((hl.sum(meta_mt.MAC) >=5)& (meta_mt.meta_CAC >=5))
             meta_mt = meta_mt.select_entries('META_Stats_SKATO', 'META_Pvalue_SKATO', 'META_Stats_Burden', 'META_Pvalue_Burden', 'META_Stats_SKAT', 'META_Pvalue_SKAT')
             print(meta_mt.count())
-            full_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/full_gene_formatted_{maxmaf}{qc_tag}.mt')
+            full_mt = hl.read_matrix_table(f'{gene_root}/full_gene_formatted_{maxmaf}{qc_tag}.mt')
             print(full_mt.count())
             fields = ['MAC','Pvalue','Pvalue_Burden', 'Pvalue_SKAT', 'BETA_SKATO', 'BETA_Burden','BETA_SKAT']
+            # Materialize one lookup expression, then unpack all cohort fields.
+            # Repeating index_entries per field creates 14 separate matrix joins.
             final_mt = meta_mt.annotate_entries(
-                **{f'aou_{field}': full_mt[meta_mt.row_key, meta_mt.col_key][field][0] for field in fields},
-                **{f'ukb_{field}': full_mt[meta_mt.row_key, meta_mt.col_key][field][1] for field in fields},
+                _components=full_mt[meta_mt.row_key, meta_mt.col_key])
+            final_mt = final_mt.transmute_entries(
+                **{f'aou_{field}': final_mt._components[field][0] for field in fields},
+                **{f'ukb_{field}': final_mt._components[field][1] for field in fields},
             )
             final_mt.describe()
             overwrite = True
-            final_mt = final_mt.checkpoint(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ALL_3_for_analysis_gene_aou_ukb_meta_{maxmaf}{qc_tag}{meta_result_qc_tag}.mt', 
-                                    _read_if_exists=not overwrite, overwrite=overwrite)
+            combined_path = f'{gene_root}/ALL_3_for_analysis_gene_aou_ukb_meta_{maxmaf}{qc_tag}{meta_result_qc_tag}.mt'
+            if not args.overwrite_processed_meta_gene and hfs.exists(combined_path + '/_SUCCESS'):
+                final_mt = hl.read_matrix_table(combined_path)
+            else:
+                final_mt = final_mt.checkpoint(combined_path, overwrite=True)
             
             threshold = 6.7e-7
-            final_Mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ALL_3_for_analysis_gene_aou_ukb_meta_{maxmaf}{qc_tag}{meta_result_qc_tag}.mt')
+            final_Mt = hl.read_matrix_table(f'{gene_root}/ALL_3_for_analysis_gene_aou_ukb_meta_{maxmaf}{qc_tag}{meta_result_qc_tag}.mt')
             final_Mt1 = final_Mt.annotate_entries(
                 sig_in_meta_only_skato = (final_Mt.META_Pvalue_SKATO <= threshold) & (final_Mt.aou_Pvalue > threshold) & (final_Mt.ukb_Pvalue > threshold),
                 sig_in_meta_only_skat = (final_Mt.META_Pvalue_SKAT <= threshold) & (final_Mt.aou_Pvalue_SKAT > threshold) & (final_Mt.ukb_Pvalue_SKAT > threshold),
                 sig_in_meta_only_burden = (final_Mt.META_Pvalue_Burden <= threshold) & (final_Mt.aou_Pvalue_Burden > threshold) & (final_Mt.ukb_Pvalue_Burden > threshold),
             )
+            any_burden = final_Mt1.filter_entries(
+                (final_Mt1.META_Pvalue_Burden <= threshold) |
+                (final_Mt1.aou_Pvalue_Burden <= threshold) |
+                (final_Mt1.ukb_Pvalue_Burden <= threshold))
+            any_burden.entries().export(any_path)
             final_Mt1 = final_Mt1.filter_entries(final_Mt1.sig_in_meta_only_skato | final_Mt1.sig_in_meta_only_skat | final_Mt1.sig_in_meta_only_burden)
             final_Ht1 = final_Mt1.entries()
             final_Ht1.describe()
             overwrite = True
-            final_Ht1 = final_Ht1.checkpoint(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/significant_in_meta_only_{maxmaf}{qc_tag}{meta_result_qc_tag}.ht', _read_if_exists=not overwrite, overwrite=overwrite)
-            final_Ht1.export(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/significant_in_meta_only_{maxmaf}{qc_tag}{meta_result_qc_tag}.txt.bgz')
+            final_Ht1 = final_Ht1.checkpoint(f'{gene_root}/significant_in_meta_only_{maxmaf}{qc_tag}{meta_result_qc_tag}.ht', _read_if_exists=not overwrite, overwrite=overwrite)
+            final_Ht1.export(f'{gene_root}/significant_in_meta_only_{maxmaf}{qc_tag}{meta_result_qc_tag}.txt.bgz')
 
     if args.analysis_type == 'exome':
         print('\n' + '='*60)
         print('STAGE: Exome variant-level meta-analysis')
         print('='*60)
         path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_meta_exome_formatted{qc_tag}.mt'
-        if args.overwrite_aou_exome or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        if args.overwrite_aou_exome or not hfs.exists(f'{path}/_SUCCESS'):
             print('\n  Reformatting AoU exome variant MT...')
             aou_exome_mt = hl.read_matrix_table(AOU_EXOME_MT)
             if args.qc_results:
@@ -740,7 +848,7 @@ def main(args):
             print(f'  AoU exome MT count: {aou_exome_mt.count()}')
 
         path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ukb_exome_formatted_eur{qc_tag}.mt'
-        if args.overwrite_ukb_exome or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        if args.overwrite_ukb_exome or not hfs.exists(f'{path}/_SUCCESS'):
             print('\n  Reformatting UKB exome variant MT...')
             ukb_exome_mt = hl.read_matrix_table(UKB_EXOME_MT)
             if args.qc_results:
@@ -770,7 +878,7 @@ def main(args):
             print(f'  UKB exome MT count: {ukb_exome_mt.count()}')
 
         path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/full_exome_formatted{qc_tag}.mt'
-        if args.overwrite_merge_exome or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        if args.overwrite_merge_exome or not hfs.exists(f'{path}/_SUCCESS'):
             print('\n  Merging AoU + UKB exome MTs...')
             aou_exome_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_meta_exome_formatted{qc_tag}.mt')
             ukb_exome_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ukb_exome_formatted_eur{qc_tag}.mt')
@@ -784,7 +892,7 @@ def main(args):
             print(f'  Merged exome MT count: {mt.count()}')
 
         path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/META_exome_aou_ukb{qc_tag}.mt'
-        if args.overwrite_meta_exome or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        if args.overwrite_meta_exome or not hfs.exists(f'{path}/_SUCCESS'):
             print('\n  Running exome IVW meta-analysis...')
             mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/full_exome_formatted{qc_tag}.mt')
             mt = run_meta_analysis(mt)
@@ -797,8 +905,19 @@ def main(args):
         print('\n' + '='*60)
         print('STAGE: Genome variant-level meta-analysis')
         print('='*60)
+        ukb_genome_formatted_path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ukb_genome_formatted_eur{qc_tag}{pan_ukb_qc_tag}.mt'
+        if args.repair_ukb_genome_pvalue_only:
+            raise ValueError(
+                '--repair-ukb-genome-pvalue-only is disabled. Diagnostics showed '
+                'that the already-formatted UKB genome MT cannot be reliably '
+                'converted back to raw P values: it creates a discontinuous '
+                'distribution with finite values ending near -log10(P)=16 and '
+                'many exact zeros. Re-run the UKB genome formatting from the '
+                'raw Pan-UKB MT instead.'
+            )
+
         path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_meta_genome_formatted{qc_tag}.mt'
-        if args.overwrite_aou_genome or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        if args.overwrite_aou_genome or not hfs.exists(f'{path}/_SUCCESS'):
             print('\n  Reformatting AoU genome variant MT...')
             aou_genome_mt = hl.read_matrix_table(AOU_GENOME_MT)
             if args.qc_results:
@@ -813,8 +932,8 @@ def main(args):
             print(f'  AoU genome MT count: {aou_genome_mt.count()}')
         
         path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ukb_genome_formatted_eur{qc_tag}{pan_ukb_qc_tag}.mt'
-        if args.overwrite_ukb_genome or not hl.hadoop_exists(f'{path}/_SUCCESS'):
-            hl._set_flags(shuffle_max_branch_factor=32)
+        if (not args.repair_ukb_genome_pvalue_only) and (args.overwrite_ukb_genome or not hfs.exists(f'{path}/_SUCCESS')):
+            hl._set_flags(shuffle_max_branch_factor='32')
             print('\n  Reformatting UKB genome variant MT (includes liftover GRCh37->GRCh38)...')
             if args.pan_ukb_h2_qc:
                 print('  Applying Pan-UKB H2 QC filters to UKB genome MT...')
@@ -831,10 +950,10 @@ def main(args):
             print(f'  UKB genome MT count: {ukb_genome_mt.count()}')
 
         path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/full_genome_formatted{qc_tag}{pan_ukb_qc_tag}.mt'
-        if args.overwrite_merge_genome or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        if args.overwrite_merge_genome or not hfs.exists(f'{path}/_SUCCESS'):
             print('\n  Merging AoU + UKB genome MTs...')
             aou_genome_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_meta_genome_formatted{qc_tag}.mt')
-            ukb_genome_mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/ukb_genome_formatted_eur{qc_tag}{pan_ukb_qc_tag}.mt')
+            ukb_genome_mt = hl.read_matrix_table(ukb_genome_formatted_path)
             mt = aou_genome_mt.union_cols(ukb_genome_mt, row_join_type='outer')
             mt = mt.collect_cols_by_key()
             mt = mt.filter_cols(hl.len(mt.N) == 2)
@@ -845,7 +964,7 @@ def main(args):
             print(f'  Merged genome MT count: {mt.count()}')
 
         path = f'gs://aou_wlu/v8_analysis/aou_ukb_meta/META_genome_aou_ukb{qc_tag}{pan_ukb_qc_tag}.mt'
-        if args.overwrite_meta_genome or not hl.hadoop_exists(f'{path}/_SUCCESS'):
+        if args.overwrite_meta_genome or not hfs.exists(f'{path}/_SUCCESS'):
             print('\n  Running genome IVW meta-analysis...')
             mt = hl.read_matrix_table(f'gs://aou_wlu/v8_analysis/aou_ukb_meta/full_genome_formatted{qc_tag}{pan_ukb_qc_tag}.mt')
             mt = run_meta_analysis(mt)
@@ -897,7 +1016,7 @@ def main(args):
                 ukb_ht_path = f'gs://ukbb-exome-public/500k/results/per_phenotype_hail_tables/{ukb_code}/{args.analysis_type}_results.ht'
 
             output_check = f'{ANALYSIS_BUCKET}/ht_results/aou_ukb_META/phenotype_{aou_code}_{ukb_code}_{table_name}_raw.txt.bgz'
-            if hl.hadoop_exists(output_check) and not args.overwrite:
+            if hfs.exists(output_check) and not args.overwrite:
                 print(f'Skipping {aou_code} (output exists)')
                 continue
 
@@ -956,6 +1075,12 @@ if __name__ == '__main__':
     parser.add_argument('--map-phenotypes', action='store_true',
                         help='Run phenotype mapping (PhecodeX->Phecode->ICD-10)')
 
+    parser.add_argument('--aou-gene-mt-root', default='gs://aou_analysis/v8/mt_results_chunkfix_full')
+    parser.add_argument('--gene-output-root', default='gs://aou_wlu/v8_analysis/revision_v1')
+    parser.add_argument('--ukb-gene-cache-root', default='gs://aou_wlu/v8_analysis/aou_ukb_meta')
+    parser.add_argument('--gene-qc-ht', default='gs://aou_analysis/v8/data/qc/aou_exome_gene_qc.ht')
+    parser.add_argument('--gene-phenotype-ht', default='gs://aou_analysis/v8/data/phenotype/summary/aou_v8_phenotype_meta_info_qced.ht')
+
     # Gene-level overwrite flags
     parser.add_argument('--maxmaf', type=float, default=0.001,
                         help='Maximum MAF threshold for gene-level analysis (default: 0.001)')
@@ -995,6 +1120,8 @@ if __name__ == '__main__':
                         help='Force redo AoU + UKB genome merge')
     parser.add_argument('--overwrite-meta-genome', action='store_true',
                         help='Force redo genome meta-analysis')
+    parser.add_argument('--repair-ukb-genome-pvalue-only', action='store_true',
+                        help='Disabled: the already-formatted UKB genome MT cannot be reliably repaired back to raw P values.')
     parser.add_argument('--pan-ukb-h2-qc', action='store_true',
                         help='Apply Pan-UKB H2 QC filters to UKB genome MT (overwrites --qc_results)')
 

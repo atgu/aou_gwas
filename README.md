@@ -1,214 +1,92 @@
-# aou_gwas
-Code for the *All-by-All AoU* project: GWAS and rare-variant association
-(RVAS) analyses on the All of Us Research Program data.
+# All-by-All AoU
 
 > [!CAUTION]
-> The scripts in this GitHub repository are **NOT** directly executable on the
-> All of Us Researcher Workbench. We are in the process of adapting the code
-> and developing a public workspace to enable users to reproduce the
-> analyses within the Workbench environment. Updates will be posted here
-> once the workspace becomes available.
+> The production scripts in this repository are **NOT directly applicable to
+> All of Us Researcher Workbench users** and cannot be run there as provided.
+> Users must implement or adapt the analysis in their own authorized
+> workspace in the All of Us workbench.
 
-## Project Overview
-GWAS and RVAS on the AoU data, with companion meta-analyses against UKB and
-FinnGen.
+For more information, see the [preprint and its supplementary materials](https://www.medrxiv.org/content/10.64898/2026.05.08.26350964v1).
+
+Production code for the *All-by-All AoU* genome-wide and rare-variant
+association analyses, with downstream meta-analysis and manuscript figures.
+
+For an overall description of the project, available results, and data formats,
+see the [official All by All overview](https://support.researchallofus.org/hc/en-us/articles/27049847988884-Overview-of-the-All-by-All-tables-available-on-the-All-of-Us-Researcher-Workbench).
+
+## Summary statistics and interactive browser
+
+Full summary statistics are available through the
+[All by All browser](https://allbyall.researchallofus.org/).
+Interactive Manhattan, quantile–quantile, and phenome-wide association plots
+support exploration of genome-wide and phenome-wide association patterns.
+Clickable plot points and table rows link to gene-, variant-, and
+phenotype-specific views.
+
+Phenotype-level burden results are searchable by gene symbol or Ensembl gene
+identifier; stable Ensembl identifiers are displayed for genes lacking symbols.
+Case and control minor-allele counts are reported separately for binary
+phenotypes, and total minor-allele counts are reported for continuous phenotypes
+across relevant displays and downloadable results. Transcript-aware annotations
+support examination of variants within selected genes. Weighted Stouffer
+statistics are distinguished from effect estimates.
+
+Interactive filters, sortable tables, and tooltips support targeted exploration.
+The default **Focused** mode provides a single-page view; **Side-by-side** mode
+allows simultaneous exploration of complementary results.
+
+## GitHub code and the Researcher Workbench
+
+This repository records the authors' production implementation. Its paths,
+cloud projects, container images, and intermediate files refer to the authors'
+analysis environment. Cloning the repository does not provide that environment
+or access to its inputs. Users must implement or adapt the analysis in their authorized All of Us
+Researcher Workbench workspace.
+
+Researcher Workbench resources:
+
+- [Phenotype curation and results analysis tutorial](https://workbench.verily.com/workspaces/all-of-us-tutorial-workspace-all-by-all-v8).
+- Single-phenotype GWAS and RVAS pipeline: **Coming in early 2027**.
+
+The planned single-phenotype pipeline will be hosted in the Workbench and will
+not be included in this repository.
+
+The Workbench tables require Controlled Tier access. See the [official overview](https://support.researchallofus.org/hc/en-us/articles/27049847988884-Overview-of-the-All-by-All-tables-available-on-the-All-of-Us-Researcher-Workbench) for data access instructions, release updates, and known issues.
 
 ## Repository layout
-- [R/](R/) — R utilities for plotting and downstream analysis (QQ / Manhattan,
-  random phenotypes, PCA, etc.).
-- [scripts/](scripts/) — top-level Python entry points for the v7 / pilot
-  pipeline (SAIGE driver, phenotype processing, VAT reformatting, etc.).
-- [utils/](utils/) — shared Python utilities, resources, Docker assets, and
-  helpers for generating test inputs.
-- [v8/](v8/) — production v8 pipeline organised by stage:
-  [data_prep/](v8/data_prep/), [vep/](v8/vep/), [pipeline/](v8/pipeline/),
-  [results/](v8/results/), [analysis/](v8/analysis/), [figures/](v8/figures/),
-  [resources/](v8/resources/).
-- [data/](data/) — small reference inputs and look-up tables checked into the
-  repo.
 
-## System requirements
+| Directory | Contents |
+| --- | --- |
+| [v8/data_prep/](v8/data_prep/) | Cohort, phenotype, genotype, and annotation preparation |
+| [v8/vep/](v8/vep/) | Variant annotation |
+| [v8/pipeline/](v8/pipeline/) | Association testing and meta-analysis |
+| [v8/results/](v8/results/) | Result processing, QC, and plotting |
+| [v8/analysis/](v8/analysis/) | Follow-up analyses |
+| [v8/figure_prep/](v8/figure_prep/) | Figure-input exports, summaries, labels, and comparison tables |
+| [v8/figures/](v8/figures/) | Manuscript figures |
+| [R/](R/) and [utils/](utils/) | Shared analysis and plotting code |
+| [scripts/](scripts/) | Earlier v7/pilot scripts; use v8 code for the v8 analyses |
 
-### Software dependencies
-- **Python** 3.11 with the packages pinned in
-  [requirements.txt](requirements.txt) (notably `hail==0.2.135`,
-  `gnomad==0.8.2`, `pysnptools`, `google-cloud-storage`, `scipy`, `numpy`).
-- **R** ≥ 4.2 with `tidyverse`, `data.table`, `ggplot2`, `ggrepel`,
-  `optparse`, `gridExtra`, `R.utils`, `readr`, `ggpubr`, `Matrix`,
-  `MatrixModels`, `quantreg`, `scattermore`, `nloptr`, `lme4`, `pbkrtest`,
-  `car`, `rstatix` (full list installed by [utils/Dockerfile](utils/Dockerfile)).
-- **External tools (optional, stage-dependent):** SAIGE, PLINK 1.9, KING,
-  bcftools, VEP 95 (GRCh38) — all wired up through the per-stage Dockerfiles
-  under [v8/](v8/).
-- **Cloud runtime:** [Hail Batch / Query-on-Batch](https://hail.is/) with
-  Google Cloud Storage; some steps additionally use Hail Dataproc.
+## Production analyses
 
-### Operating systems tested
-- Linux (Ubuntu 22.04 inside the production Docker images).
-- macOS (Apple Silicon / Intel) for local development and plotting.
+The production code covers phenotype and cohort preparation, genotype and
+annotation-mask selection, association testing across phenotypes, meta-analysis,
+and aggregate result processing for manuscript figures.
 
-### Non-standard hardware
-None required for the published-code path. Several pipeline stages assume
-access to the All of Us Researcher Workbench and a Google Cloud project with
-billing enabled (Hail Batch, Dataproc, Cloud Storage). LD-pruning for the
-EUR cohort is run on a Dataproc cluster because it exceeds Query-on-Batch
-memory limits.
+The association methods are described in the
+[SAIGE paper](https://doi.org/10.1038/s41588-018-0184-y),
+[SAIGE-GENE paper](https://doi.org/10.1038/s41588-020-0621-6), and
+[SAIGE-GENE+ paper](https://doi.org/10.1038/s41588-022-01178-w).
 
-## Installation guide
+## Software dependencies
 
-### Local (plotting / lightweight scripts)
-```
-git clone https://github.com/atgu/aou_gwas.git
-cd aou_gwas
+The Python dependencies are listed in [requirements.txt](requirements.txt).
+They are not a complete environment lock: Hail currently has a lower bound
+(`hail>=0.2.135`), and several packages have no version constraint.
 
-# Python deps
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# R deps (interactive R session)
-# install.packages(c("tidyverse","data.table","ggplot2","ggrepel","optparse",
-#                    "gridExtra","R.utils","readr","ggpubr","Matrix",
-#                    "MatrixModels","quantreg","scattermore","nloptr","lme4",
-#                    "pbkrtest","car","rstatix"))
-```
-Typical install time on a modern laptop: **5–15 minutes**, dominated by R
-package compilation.
-
-### Docker (reproducible pipeline)
-Each pipeline stage ships its own Dockerfile and is the recommended way to
-reproduce the analyses:
-- [utils/Dockerfile](utils/Dockerfile) — base Hail + R image
-- [v8/pipeline/Dockerfile](v8/pipeline/Dockerfile) — SAIGE / KING / PLINK /
-  FastSparseGRM
-- [v8/pipeline/Dockerfile_bcftools](v8/pipeline/Dockerfile_bcftools),
-  [v8/pipeline/Dockerfile_plink2](v8/pipeline/Dockerfile_plink2),
-  [v8/pipeline/Dockerfile_gene_LD](v8/pipeline/Dockerfile_gene_LD)
-- [v8/vep/Dockerfile](v8/vep/Dockerfile) — VEP 95 GRCh38
-- [v8/results/Dockerfile](v8/results/Dockerfile),
-  [v8/results/Dockerfile_gnomad](v8/results/Dockerfile_gnomad)
-
-Build a stage image with, e.g.:
-```
-docker build -t aou_gwas-utils -f utils/Dockerfile .
-```
-Typical Docker image build time: **20–40 minutes** for the heaviest stages
-(SAIGE / FastSparseGRM), 5–10 minutes for the plotting image.
-
-## Demo
-
-The end-to-end demo runs only inside the All of Us Researcher Workbench
-because the underlying genomic data is access-controlled and cannot be
-redistributed. A public Workbench that reproduces the demo end-to-end is in
-preparation — see the note at the top of this README.
-
-For users with Workbench access, individual scripts can be sanity-checked
-without full input data:
-- [utils/generate_random_vcf.py](utils/generate_random_vcf.py) creates a tiny
-  simulated VCF (≈ seconds on a laptop) that exercises the variant-loading
-  paths.
-- [utils/generate_saige_test_files.py](utils/generate_saige_test_files.py)
-  emits minimal SAIGE inputs.
-- Most pipeline entry points accept `--test`, which restricts the workflow to
-  a small interval and produces output in **a few minutes** instead of hours.
-
-Expected outputs in `--test` mode mirror the full-scale outputs (Hail
-Tables / MatrixTables, BGEN chunks, SAIGE summary statistics) but at
-chromosome-fragment scale.
-
-## Instructions for use
-
-### Hail Query-on-Batch configuration
-Before running any QoB job, configure `hailctl`:
-```
-hailctl config set batch/billing_project all-by-aou
-hailctl config set batch/remote_tmpdir gs://aou_tmp
-hailctl config set query/backend batch
-hailctl config list
-```
-
-### R scripts
-#### [R/random_phenos.R](R/random_phenos.R)
-Generate random phenotypes from the SAIGE step-0 GRM.
-```
-Rscript R/random_phenos.R \
-  -g ~/Downloads/250k_data_utils_grm_aou_afr._relatednessCutoff_0.125_2000_randomMarkersUsed.sparseGRM.mtx \
-  -s ~/Downloads/250k_data_utils_grm_aou_afr._relatednessCutoff_0.125_2000_randomMarkersUsed.sparseGRM.mtx.sampleIDs.txt \
-  -p 0.01 \
-  -o data/random_pheno_afr
-```
-See `Rscript R/random_phenos.R -h` for all flags.
-
-#### [R/manhattan_and_qq_plot.R](R/manhattan_and_qq_plot.R)
-Read locus and p-value information and generate QQ (and optional Manhattan)
-plots. Required args: input file `-f`, p-value column `-p`, and either
-chromosome `-c` + position `-bp` or a locus identifier column `-i`.
-```
-# single phenotype
-Rscript R/manhattan_and_qq_plot.R -f ~/Downloads/amr_3446_both_sexes.txt.bgz -p Pvalue -c chr -b pos
-# multiple phenotypes
-Rscript R/manhattan_and_qq_plot.R -f ~/Downloads/afr_variant_results_pilot_af.txt.bgz -p Pvalue -m phenoname
-```
-Options: `-q TRUE` skips Manhattan plots; `-h` lists all options.
-
-### Python scripts
-#### [scripts/saige_aou.py](scripts/saige_aou.py)
-```
-python3 scripts/saige_aou.py --run_pipeline --phenos height,p_0.5_continuous_1 --pops eur --irnt --single_variant_only --skip_saige --skip_bgen --test
-```
-
-#### [scripts/reformat_vat.py](scripts/reformat_vat.py)
-Load the original `.tsv.gz` VAT, parse non-string fields, sort, and key by
-`locus`/`alleles`.
-```
-python3 scripts/reformat_vat.py
-```
-
-#### [scripts/process_phenotype.py](scripts/process_phenotype.py)
-Load CSV phenotype files and sample-info TSVs into Hail Tables, merge, and
-build the meta table used by association tests.
-```
-python3 scripts/process_phenotype.py --update-sample-util-ht --update-raw-phenotypes \
-    --update-phenotype-ht --annotate-phenotype-ht --update-meta-ht
-```
-Add `--batch` to run via Hail Batch.
-
-#### [scripts/pre_process_random_pheno.py](scripts/pre_process_random_pheno.py)
-Pre-processing to build the GRM used for population-specific random
-phenotypes.
-```
-# Query-on-Batch
-python3 scripts/pre_process_random_pheno.py --create-plink-file --create-sparse-grm \
-    --pop amr --overwrite-variant-ht --overwrite-variant-mt --ld-prune \
-    --overwrite-ld-ht --overwrite-plink --overwrite-sample-file
-
-# Dataproc
-hailctl dataproc submit clustername scripts/pre_process_random_pheno.py --pop eur \
-    --create-plink-file --ld-prune --overwrite-ld-ht --overwrite-plink --overwrite-sample-file \
-    --pyfiles ~/Dropbox\ \(Partners\ HealthCare\)/github_repo/aou_gwas/
-```
-Notes:
-1. LD pruning runs out of memory on QoB for EUR — use Dataproc.
-2. On Dataproc, import via `from aou_gwas import *`.
-3. On QoB, import via `from utils.utils import *` / `from utils.resources import *`.
-4. Hail 0.2.124 caused transient errors; use the pinned version above.
-
-`--pop` accepts any comma-separated subset of
-`['afr','amr','eas','eur','mid','sas','all']`.
-
-#### [scripts/export_vds_to_bgen.py](scripts/export_vds_to_bgen.py)
-Chunk a VDS into BGEN files, each covering an interval of approximately
-`N_GENE_PER_GROUP` genes.
-```
-python3 scripts/export_vds_to_bgen.py --test --mean_impute_missing --update-vds
-```
-
-### Reproducing manuscript results
-The v8 production pipeline lives under [v8/](v8/). Each subdirectory
-corresponds to a stage in the manuscript (data preparation, VEP annotation,
-association testing, meta-analysis, results QC, figures); the per-stage
-Dockerfile pins the exact environment used for the published runs. Detailed
-pseudocode of the pipeline is provided in the Methods section of the
-manuscript.
+R plotting dependencies are imported in [R/constants.R](R/constants.R) and in
+individual scripts.
 
 ## License
-This project is released under the MIT License — see [LICENSE](LICENSE).
+
+[MIT](LICENSE).

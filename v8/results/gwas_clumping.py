@@ -12,6 +12,9 @@ import logging
 from typing import List
 from tqdm import tqdm
 import sys
+from pathlib import Path
+import shlex
+import math
 
 TRANCHE = "v8"
 MY_BUCKET = 'gs://aou_wlu'
@@ -62,53 +65,168 @@ def add_liftover_rg37_to_rg38_ht(ht: hl.Table):
     return ht
 
 
-def produce_assoc_file_plink_ld_clump(gwas_path: str, pheno: str, ancestry: str, output_path: str):
-    """
-    Produce association file for PLINK LD clumping from Hail Table
-    """
-    # hl.init(
-    #     master='local[32]',
-    #     tmp_dir=TMP_BUCKET,
-    #     default_reference="GRCh38",
-    # )
-    if gwas_path.endswith('.ht'):
-        acaf = hl.read_table(gwas_path)
-        acaf = acaf.annotate(
-            BETA = hl.float64(acaf.BETA),
-            SE = hl.float64(acaf.SE),
-        )
-        exome = hl.read_table(gwas_path.replace('genome', 'exome'))
-        exome = exome.annotate(
-            BETA = hl.float64(exome.BETA),
-            SE = hl.float64(exome.SE),
-        )
-        gwas = acaf.union(exome).distinct()
-        # Filter for defined p-values
-        gwas = gwas.filter(hl.is_defined(gwas.Pvalue))
-        gwas = gwas.annotate(SNP=hl.variant_str(gwas.locus, gwas.alleles), P=gwas.Pvalue)
-    if ancestry.lower() != 'meta':
-        gwas = gwas.filter((gwas.AF_Allele2 > 0.001) & (gwas.AF_Allele2 * gwas.n_cases >= 5))
-    else:
-        gwas = gwas.filter((gwas.AF_Allele2 > 0.001) & (gwas.AF_Allele2 * gwas.N_cases >= 5))
+def produce_assoc_file_plink_ld_clump(gwas_path, pheno, ancestry, output_path,
+                                      p1=5e-8, p2=5e-8, chromosomes=None, overwrite=False):
+    """Rebuild unclumped significant candidates; write completion manifest last."""
+    import csv
+    from uuid import uuid4
+    import hail as hl
+    import hailtop.fs as hfs
+    hl.init(default_reference='GRCh38', tmp_dir='gs://aou_tmp/v8', quiet=True)
+    chroms = chromosomes or [str(i) for i in range(1, 23)] + ['X', 'Y']
+    tables = []
+    for path in (gwas_path, gwas_path.replace('genome_variant_results.ht', 'exome_variant_results.ht')):
+        ht = hl.read_table(path)
+        case_field = 'N_cases' if ancestry.upper() == 'META' else 'n_cases'
+        ht = ht.filter(hl.is_defined(ht.Pvalue) & (ht.AF_Allele2 > 0.001) &
+                       (ht.AF_Allele2 * ht[case_field] >= 5))
+        # Select the same schema before union; no BETA/SE or unrelated fields needed.
+        # Preserve textual tiny P values when the source provides them.
+        ht = ht.select(P=hl.str(ht.Pvalue))
+        ht = ht.filter((hl.float64(ht.P) >= 0) & (hl.float64(ht.P) <= p2))
+        tables.append(ht)
+    # Preserve the original union/distinct logic, then materialize only candidates once.
+    gwas = tables[0].union(tables[1]).distinct()
+    gwas = gwas.annotate(SNP=hl.variant_str(gwas.locus, gwas.alleles))
+    # Hail persist()/unpersist() uses a temporary checkpoint and deletes it on
+    # unpersist in this version. Use an explicit retained checkpoint instead.
+    # Unique paths protect prior attempts, including incomplete checkpoints.
+    candidate_checkpoint = (f'{output_path}/_candidate_checkpoints/'
+                            f'{ancestry}_{pheno}.{uuid4().hex}.ht')
+    gwas = gwas.checkpoint(candidate_checkpoint, overwrite=False)
+    print(f'Retained candidate checkpoint: {candidate_checkpoint}')
+    manifest_rows = []
+    for chrom in chroms:
+        sub = gwas.filter(gwas.locus.contig == f'chr{chrom}')
+        counts = sub.aggregate(hl.struct(candidates=hl.agg.count(),
+                                        leads=hl.agg.count_where(hl.float64(sub.P) <= p1),
+                                        zero_p=hl.agg.count_where(hl.float64(sub.P.split('[eE]')[0]) == 0)))
+        path = f'{output_path}/{ancestry}_{pheno}_chr{chrom}.assoc'
+        if overwrite or not hfs.exists(path):
+            # Export a header-only file for empty chromosomes: missing is not zero hits.
+            sub.key_by('SNP').select('P').export(path)
+        manifest_rows.append(dict(chromosome=chrom, assoc_path=path,
+                                  n_candidates=counts.candidates, n_leads=counts.leads,
+                                  n_zero_p=counts.zero_p, p1=p1, p2=p2))
+    with hfs.open(f'{output_path}/{ancestry}_{pheno}.prep.tsv', 'w') as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(manifest_rows[0]), delimiter='\t')
+        writer.writeheader()
+        writer.writerows(manifest_rows)
+    print(f'{ancestry}/{pheno}: prepared {sum(r["n_leads"] for r in manifest_rows)} '
+          f'unclumped candidates at p1; {sum(r["n_zero_p"] for r in manifest_rows)} have P=0.')
 
-    for chrom in tqdm(range(1, 25)):
-        chrom_str = 'X' if chrom == 23 else ('Y' if chrom == 24 else str(chrom))
-        gwas_sub = gwas.filter(gwas.locus.contig == f'chr{chrom_str}')
-        n_sig = gwas_sub.aggregate(hl.agg.count_where(gwas_sub.P < 5e-8))
-        if n_sig >0: 
-            gwas_sub = gwas_sub.checkpoint(f'{TMP_BUCKET}/clumping/{ancestry}_{pheno}_assoc_chr{chrom_str}.ht', overwrite=True)
-            gwas_sub.describe()
-            gwas_sub = gwas_sub.key_by(gwas_sub.SNP)
-            gwas_sub = gwas_sub.select(gwas_sub.P)
-            output_file = f'{output_path}/{ancestry}_{pheno}_chr{chrom_str}.assoc'
-            gwas_sub.export(output_file, header=True)
-            print(f"Exported association file to: {output_file}")
-        else: 
-            print('No significant association')
-            # sys.exit(233)
+
+def preparation_paths(root, ancestry, phenotype, chromosomes):
+    folder = f"{root.rstrip('/')}/{ancestry}/assoc_files"
+    return ([f'{folder}/{ancestry}_{phenotype}_chr{chrom}.assoc' for chrom in chromosomes] +
+            [f'{folder}/{ancestry}_{phenotype}.prep.tsv'])
+
+
+def build_clumped_index(records):
+    """Index existing hits without treating pruned leads as original candidates."""
+    index = {}
+    for ancestry, phenotype, chromosome in records:
+        ancestry, phenotype, chromosome = str(ancestry).upper(), str(phenotype), str(chromosome)
+        chromosome = chromosome.removeprefix('chr')
+        chromosome = {'23': 'X', '24': 'Y'}.get(chromosome, chromosome)
+        if phenotype.startswith('random') or phenotype in ('PP_928.1', 'PP_932.11'):
+            continue
+        if ancestry not in ('AFR','AMR','EAS','EUR','MID','SAS','META'):
+            raise ValueError(f'Unexpected ancestry in clumped index: {ancestry}')
+        if chromosome not in {str(i) for i in range(1,23)} | {'X','Y'}:
+            raise ValueError(f'Unexpected chromosome in clumped index: {chromosome}')
+        index.setdefault(ancestry, {}).setdefault(phenotype, set()).add(chromosome)
+    return index
+
+
+def load_clumped_index(path):
+    ht = hl.read_table(path)
+    fields = set(ht.row.dtype.fields)
+    ancestry = next((field for field in ('ancestry','POP','pop') if field in fields), None)
+    phenotype = next((field for field in ('Phenotype','phenoname') if field in fields), None)
+    if not ancestry or not phenotype:
+        raise ValueError(f'Clumped index requires ancestry and phenotype fields; found {sorted(fields)}')
+    if 'chromosome' in fields:
+        chrom = hl.str(ht.chromosome)
+    elif 'CHR' in fields:
+        chrom = hl.str(ht.CHR)
+    elif 'locus' in fields:
+        chrom = ht.locus.contig
+    elif 'SNP' in fields:
+        chrom = ht.SNP.split(':')[0]
+    else:
+        raise ValueError('Clumped index requires chromosome, CHR, locus, or SNP.')
+    # Aggregate only distinct trait/chromosome identities, not millions of lead rows.
+    records = ht.aggregate(hl.agg.collect_as_set(hl.tuple([
+        hl.str(ht[ancestry]), hl.str(ht[phenotype]), chrom])))
+    return build_clumped_index(records)
+
+
+def association_input_path(root, ancestry, phenotype, chromosome):
+    return f"{root.rstrip('/')}/{ancestry}/assoc_files/{ancestry}_{phenotype}_chr{chromosome}.assoc"
+
+
+def preflight_scoped_dynamic_inputs(args, exists):
+    """Validate an explicitly scoped pilot before creating a service backend."""
+    if args.clump_method != 'finngen' or args.skip_clumping:
+        return
+    if not all((args.ancestries, args.phenotypes, args.chromosomes)):
+        return
+    missing = []
+    for ancestry in args.ancestries.split(','):
+        for phenotype in args.phenotypes.split(','):
+            for chromosome in args.chromosomes.split(','):
+                path = association_input_path(args.assoc_input_path, ancestry.upper(), phenotype, chromosome)
+                if not exists(path):
+                    missing.append(path)
+    if missing:
+        raise FileNotFoundError(
+            'Original association input missing; no batch was submitted. This does not establish '
+            'that there are no significant signals. Expected:\n' + '\n'.join(missing) +
+            '\nLocate the original assoc_files or regenerate them from the GWAS results. '
+            'Run --prepare-assoc-only to rebuild candidates; use --assoc-input-path for a different root. Do not substitute clumped lead files.'
+        )
+
+
+def submit_nonempty_batch(batch):
+    """Do not contact the submission endpoint when every job was skipped."""
+    if not batch.select_jobs('.*'):
+        print('No jobs to submit (no eligible inputs, all outputs complete, or stages skipped).')
+        return False
+    batch.run()
+    return True
+
+
+def job_limit_reached(batch, limit):
+    return limit is not None and len(batch.select_jobs('.*')) >= limit
 
 
 def main(args):
+    dynamic = args.clump_method == 'finngen'
+    if args.prepare_assoc_only:
+        args.skip_clumping = args.skip_data_prep = args.skip_merge = True
+        args.skip_pheno_prep = False
+    max_jobs = getattr(args, 'max_jobs', None)
+    if max_jobs is not None and (max_jobs < 1 or not (args.skip_data_prep and args.skip_merge)):
+        raise ValueError('--max-jobs requires a positive limit and --skip-data-prep --skip-merge (set automatically by --prepare-assoc-only).')
+    if dynamic and args.dataproc and not args.skip_clumping:
+        raise ValueError('FinnGen mode submits Hail Batch jobs; do not combine with --dataproc.')
+    if dynamic and not args.skip_clumping and not (args.skip_data_prep and args.skip_merge and args.skip_pheno_prep):
+        raise ValueError('First run --prepare-assoc-only; then clump with --skip-data-prep --skip-merge --skip-pheno-prep.')
+    if (not (0 < args.clump_p1 <= args.clump_p2 < 1) or args.clump_kb <= 0
+            or not math.isfinite(args.dynamic_chisq) or args.dynamic_chisq <= 0):
+        raise ValueError('Require 0 < p1 <= p2 < 1, positive kb and dynamic chisq.')
+    if args.dynamic_zero_p_floor is not None and not (0 < args.dynamic_zero_p_floor <= args.clump_p1):
+        raise ValueError('--dynamic-zero-p-floor must be > 0 and <= clump-p1.')
+    original_root = 'gs://aou_wlu/v8_analysis/clumped_results'
+    result_root = (args.output_path or (original_root + '_finngen' if dynamic else original_root)).rstrip('/')
+    if dynamic and result_root in (original_root, args.assoc_input_path.rstrip('/')):
+        raise ValueError('Use a separate --output-path for dynamic results; preserve fixed-r2 checkpoints.')
+    worker_code = (Path(__file__).resolve().parents[1] / 'figure_prep' / 'gwas_clumping.R').read_text() if dynamic else None
+    chromosomes = set(args.chromosomes.split(',')) if args.chromosomes else None
+    if chromosomes and not chromosomes <= {str(i) for i in range(1, 23)} | {'X', 'Y'}:
+        raise ValueError('--chromosomes must contain 1..22,X,Y without chr prefixes.')
+    preflight_scoped_dynamic_inputs(args, hfs.exists)
     logging.basicConfig(
         format="%(levelname)s (%(name)s %(lineno)s): %(message)s",
         level="INFO",
@@ -126,28 +244,33 @@ def main(args):
         backend=backend,
     )
 
-    # Read phenotype list
-    phenos_to_run_by_ancestry = read_pickle_dict(
-        f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_dict_both.dict'
-    )
+    # The pruned table selects trait/chromosome scope only; candidate variants
+    # are still rebuilt from the original genome + exome association tables.
+    clumped_index = load_clumped_index(args.clumped_index) if args.clumped_index else None
+    phenos_to_run_by_ancestry = ({anc.lower(): sorted(traits) for anc, traits in clumped_index.items()}
+                                if clumped_index is not None else read_pickle_dict(
+                                    f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_dict_both.dict'))
+
 
     # Loop through ancestries
     ancestries = args.ancestries.split(',') if args.ancestries else ['AFR', 'AMR', 'EAS', 'EUR', 'MID', 'SAS', 'META']
     
     for anc in ancestries:
+        if job_limit_reached(b, max_jobs):
+            break
         anc = anc.upper()
         print(f'--- Processing ancestry: {anc}---')
         
         # Use 'ALL' for META ancestry, otherwise use the ancestry code
         plink_ancestry = 'ALL' if anc == 'META' else anc
-        output_prefix = f'gs://aou_wlu/v8_analysis/clumped_results/{anc}'
+        output_prefix = f'{result_root}/{anc}'
         
         copy_plink_jobs = {}
         filter_plink_jobs = {}
         if not args.skip_data_prep:
             # Step 1: Create sample keep file for this ancestry
             fid_iid_job = None
-            if not hl.hadoop_exists(f"gs://aou_wlu/v8_analysis/ACAF_plink/{plink_ancestry}.samples"):
+            if not hfs.exists(f"gs://aou_wlu/v8_analysis/ACAF_plink/{plink_ancestry}.samples"):
                 fid_iid_job = b.new_job(name=f"Make keep file for {anc}")
                 fid_iid_job.declare_resource_group(ofile={"keep": "samples_to_keep.txt"})
                 
@@ -178,11 +301,11 @@ def main(args):
                 chrom = 'Y' if chrom == 24 else chrom
                 if args.test:
                     chrom = 22
-                if hl.hadoop_exists(f'gs://aou_wlu/v8_analysis/combined_plink/{plink_ancestry}_merged.chr{chrom}.bed'):
+                if hfs.exists(f'gs://aou_wlu/v8_analysis/combined_plink/{plink_ancestry}_merged.chr{chrom}.bed'):
                     continue
                 # Copy chromosome PLINK files
                 copy_plink_job = None
-                if not hl.hadoop_exists(f"gs://aou_wlu/v8_analysis/ACAF_plink/ACAF.chr{chrom}.bed"):
+                if not hfs.exists(f"gs://aou_wlu/v8_analysis/ACAF_plink/ACAF.chr{chrom}.bed"):
                     copy_plink_job = b.new_python_job(name=f"Copy ACAF PLINK chr{chrom}")
                     copy_plink_job.call(copy_files, 
                         f"gs://fc-aou-datasets-controlled/v8/wgs/short_read/snpindel/acaf_threshold/plink_bed/chr{chrom}.bed", 
@@ -197,7 +320,7 @@ def main(args):
                 
                 # Filter chromosome PLINK files to this ancestry
                 filter_plink_job = None
-                if not hl.hadoop_exists(f"gs://aou_wlu/v8_analysis/ACAF_plink/{plink_ancestry}_filtered.chr{chrom}.bed"):
+                if not hfs.exists(f"gs://aou_wlu/v8_analysis/ACAF_plink/{plink_ancestry}_filtered.chr{chrom}.bed"):
                     plink_prefix = f"gs://aou_wlu/v8_analysis/ACAF_plink/ACAF.chr{chrom}"
                     
                     filter_plink_job = b.new_job(name=f"Filter chr{chrom} PLINK to {anc}")
@@ -247,9 +370,9 @@ def main(args):
                 
                 merge_job = None
                 output_path = f"gs://aou_wlu/v8_analysis/combined_plink/{plink_ancestry}_merged.chr{chrom_str}.bed"
-                if not hl.hadoop_exists(output_path):
-                    acaf_exists = hl.hadoop_exists(f"gs://aou_wlu/v8_analysis/ACAF_plink/{plink_ancestry}_filtered.chr{chrom_str}.bed")
-                    exome_exists = hl.hadoop_exists(f"gs://aou_wlu/v8_within_gene_LD/{plink_ancestry}/{plink_ancestry}_filtered.chrom{chrom_str}.bed")
+                if not hfs.exists(output_path):
+                    acaf_exists = hfs.exists(f"gs://aou_wlu/v8_analysis/ACAF_plink/{plink_ancestry}_filtered.chr{chrom_str}.bed")
+                    exome_exists = hfs.exists(f"gs://aou_wlu/v8_within_gene_LD/{plink_ancestry}/{plink_ancestry}_filtered.chrom{chrom_str}.bed")
                     
                     if acaf_exists and exome_exists:
                         merge_job = b.new_job(name=f"Merge ACAF+Exome chr{chrom_str} for {anc}")
@@ -318,76 +441,127 @@ def main(args):
                     break
         
         # Step 4: Process phenotypes for this ancestry
-        phenos_to_run = phenos_to_run_by_ancestry[anc.lower()]
+        phenos_to_run = phenos_to_run_by_ancestry.get(anc.lower(), [])
+        if args.phenotypes:
+            requested = args.phenotypes.split(',')
+            unknown = set(requested) - set(phenos_to_run)
+            if unknown:
+                raise ValueError(f'Unknown phenotypes for {anc}: {sorted(unknown)}')
+            phenos_to_run = requested
+        if dynamic:
+            phenos_to_run = [p for p in phenos_to_run if not p.startswith('random') and p not in ('PP_928.1', 'PP_932.11')]
         print(f'Number of phenotypes: {len(phenos_to_run)}')
         print(f'First 5 phenotypes: {phenos_to_run[0:5]}')
         pheno_prep_depend_on = None
         if not args.skip_pheno_prep:
+            if not args.skip_clumping:
+                raise ValueError('Run association preparation separately with --prepare-assoc-only before clumping.')
             if args.pheno_idx is not None:
-                phenos_to_run = phenos_to_run[args.pheno_idx*300:min(args.pheno_idx*300+300, len(phenos_to_run))]
+                phenos_to_run = phenos_to_run[args.pheno_idx*300:(args.pheno_idx+1)*300]
+            prep_chroms = sorted(chromosomes, key=lambda c: (c in ('X', 'Y'), int(c) if c.isdigit() else c)) if chromosomes else [str(i) for i in range(1,23)] + ['X','Y']
+            prep_root = args.assoc_input_path if dynamic else result_root
             for pheno in tqdm(phenos_to_run):
-                if args.test:
-                    pheno = 'height'
+                if job_limit_reached(b, max_jobs):
+                    break
                 if '_to_' in pheno:
                     continue
-                # Construct paths
-                input_ht_path = f'{RESULT_BUCKET}/ht_results/{anc.upper()}/phenotype_{pheno}/genome_variant_results.ht'
-                
-                output_assoc_path = f'{output_prefix}/assoc_files/{anc}_{pheno}.assoc'
-                
-                # Check if input HT exists
-                if not hl.hadoop_exists(f'{input_ht_path}/_SUCCESS'):
-                    print(f'Input HT does not exist for {anc} - {pheno}, skipping...')
+                trait_chroms = [c for c in prep_chroms if clumped_index is None or
+                                c in clumped_index.get(anc, {}).get(pheno, set())]
+                if not trait_chroms:
                     continue
-                
-                if not hl.hadoop_exists(output_assoc_path) or args.overwrite:
-                    if not args.dataproc:
-                        print(f'Creating association file for {anc} - {pheno}...')
-                        # Create association file job
-                        j_assoc = b.new_python_job(name=f"assoc_{anc}_{pheno}")
-                        j_assoc.image("hailgenetics/hail:0.2.133-py3.11")
-                        j_assoc.memory('standard')
-                        j_assoc.storage('1000Gi')
-                        j_assoc.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 32g --executor-memory 32g pyspark-shell')
-                        j_assoc.call(
-                            produce_assoc_file_plink_ld_clump,
-                            input_ht_path,
-                            pheno,
-                            anc,
-                            f'{output_prefix}/assoc_files'
-                        )
-                        pheno_prep_depend_on = j_assoc
-                    else:
-                        produce_assoc_file_plink_ld_clump(
-                            input_ht_path,
-                            pheno,
-                            anc,
-                            f'{output_prefix}/assoc_files'
-                        )
+                paths = preparation_paths(prep_root, anc, pheno, trait_chroms)
+                if not args.overwrite and all(hfs.exists(path) for path in paths):
+                    with hfs.open(paths[-1]) as handle:
+                        manifest = pd.read_csv(handle, sep='\t')
+                    if not ((manifest.p1 == args.clump_p1).all() and (manifest.p2 == args.clump_p2).all()):
+                        raise ValueError(f'Preparation thresholds changed: {paths[-1]}. Use a new input root.')
+                    print(f'Preserving completed association preparation: {anc}/{pheno}')
+                    continue
+                input_ht_path = f'{args.results_root.rstrip("/")}/ht_results/{anc}/phenotype_{pheno}/genome_variant_results.ht'
+                exome_path = input_ht_path.replace('genome_variant_results.ht','exome_variant_results.ht')
+                missing = [path for path in (input_ht_path, exome_path) if not hfs.exists(path + '/_SUCCESS')]
+                if missing:
+                    raise FileNotFoundError('Source GWAS table missing; batch not submitted: ' + ', '.join(missing))
+                # Preparation consumes GWAS tables only. Genotype-panel validation
+                # belongs to clumping; missing historical PLINK files must not block export.
+                call_args = (input_ht_path, pheno, anc, f'{prep_root.rstrip("/")}/{anc}/assoc_files',
+                             args.clump_p1, args.clump_p2, trait_chroms, args.overwrite)
+                if args.dataproc:
+                    produce_assoc_file_plink_ld_clump(*call_args)
+                else:
+                    j_assoc = b.new_python_job(name=f'assoc_{anc}_{pheno}')
+                    j_assoc.image('hailgenetics/hail:0.2.133-py3.11')
+                    j_assoc.cpu(8)
+                    j_assoc.memory('32Gi')
+                    j_assoc.storage('50Gi')
+                    j_assoc.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 24g --executor-memory 24g pyspark-shell')
+                    j_assoc.call(produce_assoc_file_plink_ld_clump, *call_args)
                 if args.test:
                     break
 
         if not args.skip_clumping:
             for pheno in tqdm(phenos_to_run):
-                if args.test:
+                if job_limit_reached(b, max_jobs):
+                    break
+                if args.test and not args.phenotypes:
                     pheno = 'CV_401'
                 if '_to_' in pheno:
                     continue
                 print(f'Clumping for {anc} - {pheno}...')
-                # input_assoc_file = b.read_input(f'{output_prefix}/assoc_files/{anc}_{pheno}.assoc')
+                manifest = None
+                if dynamic:
+                    manifest_path = f'{args.assoc_input_path.rstrip("/")}/{anc}/assoc_files/{anc}_{pheno}.prep.tsv'
+                    if hfs.exists(manifest_path):
+                        with hfs.open(manifest_path) as handle:
+                            manifest = pd.read_csv(handle, sep='\t', dtype={'chromosome': str})
+                        if not ((manifest.p1 == args.clump_p1).all() and (manifest.p2 == args.clump_p2).all()):
+                            raise ValueError(f'Preparation thresholds differ: {manifest_path}')
                 # Create clumping jobs by chromosome
                 for chrom in range(1, 25):
+                    if job_limit_reached(b, max_jobs):
+                        break
                     chrom_str = 'X' if chrom == 23 else ('Y' if chrom == 24 else str(chrom))
-                    if not hl.hadoop_exists(f'{output_prefix}/assoc_files/{anc}_{pheno}_chr{chrom_str}.assoc'):
-                        print(f'{pheno}-chr{chrom_str} has no high-quality signals')
+                    if chromosomes and chrom_str not in chromosomes:
                         continue
-                    input_assoc_file = b.read_input(f'{output_prefix}/assoc_files/{anc}_{pheno}_chr{chrom_str}.assoc')
+                    if clumped_index is not None and chrom_str not in clumped_index.get(anc, {}).get(pheno, set()):
+                        continue
+                    if manifest is not None:
+                        row = manifest[manifest.chromosome == chrom_str]
+                        if len(row) != 1:
+                            raise ValueError(f'Preparation incomplete for {anc}/{pheno}/chr{chrom_str}; run --prepare-assoc-only.')
+                        if int(row.iloc[0].n_leads) == 0:
+                            continue
+                        if int(row.iloc[0].n_zero_p) and args.dynamic_zero_p_floor is None:
+                            raise ValueError(f'{anc}/{pheno}/chr{chrom_str} has rounded-zero P values. Supply precise nonzero P values or explicitly choose --dynamic-zero-p-floor for an approximation. No batch submitted.')
+                    assoc_path = association_input_path(args.assoc_input_path if dynamic else result_root, anc, pheno, chrom_str)
+                    if not hfs.exists(assoc_path):
+                        if dynamic:
+                            raise FileNotFoundError(f'Missing original candidates: {assoc_path}. Run --prepare-assoc-only first; no batch submitted.')
+                        print(f'Association input not found; skipping: {assoc_path}')
+                        continue
+                    input_assoc_file = b.read_input(assoc_path)
 
                     output_clumped_path = f'{output_prefix}/results/phenotype_{pheno}/{anc}_{pheno}_chr{chrom_str}.clumped'
-                    if hl.hadoop_exists(output_clumped_path) and not args.overwrite:
+                    if all(hfs.exists(output_clumped_path.removesuffix('.clumped') + suffix) for suffix in (['.clumped', '.assignments.tsv', '.settings.tsv'] if dynamic else ['.clumped'])) and not args.overwrite:
+                        if dynamic:
+                            settings_path = output_clumped_path.removesuffix('.clumped') + '.settings.tsv'
+                            with hfs.open(settings_path) as handle:
+                                settings = pd.read_csv(handle, sep='\t').iloc[0]
+                            expected = {'chisq_constant': args.dynamic_chisq, 'kb': args.clump_kb,
+                                        'p1': args.clump_p1, 'p2': args.clump_p2}
+                            same_floor = (pd.isna(settings['zero_p_floor']) if args.dynamic_zero_p_floor is None
+                                          else settings['zero_p_floor'] == args.dynamic_zero_p_floor)
+                            if not same_floor or any(settings[k] != value for k, value in expected.items()):
+                                raise ValueError(f'Existing dynamic settings differ: {settings_path}. Use a new --output-path.')
                         print(f'Clumped results already exist for {anc} - {pheno} - chr{chrom_str}, skipping...')
                         continue 
                     
+                    if dynamic:
+                        ld_prefix = f'gs://aou_wlu/v8_analysis/combined_plink/{plink_ancestry}_merged.chr{chrom_str}'
+                        missing_ld = [ld_prefix + '.' + ext for ext in ('bed', 'bim', 'fam')
+                                      if not hfs.exists(ld_prefix + '.' + ext)]
+                        if missing_ld:
+                            raise FileNotFoundError('LD panel missing; no batch submitted: ' + ', '.join(missing_ld))
                     j_clump = b.new_job(name=f'clump_{anc}_{pheno}_chr{chrom_str}')
 
                     # Use regular machines by default (cheapest), only highmem for largest files
@@ -423,7 +597,7 @@ def main(args):
                     elif chrom_str in filter_plink_jobs and filter_plink_jobs[chrom_str] is not None:
                         j_clump.depends_on(filter_plink_jobs[chrom_str])
 
-                    j_clump.declare_resource_group(ofile={'clumped': '{root}.clumped'})
+                    j_clump.declare_resource_group(ofile=({'clumped': '{root}.clumped', 'assignments': '{root}.assignments.tsv', 'settings': '{root}.settings.tsv'} if dynamic else {'clumped': '{root}.clumped'}))
                     work_dir = f'/io'
                     
                     j_clump.command(f'mkdir -p {work_dir}')
@@ -445,18 +619,26 @@ def main(args):
                                     f'gs://aou_wlu/v8_analysis/combined_plink/{plink_ancestry}_merged.chr{chrom_str}.fam '
                                     f'{work_dir}/')
 
-                    # Run PLINK clumping with the filtered files
-                    j_clump.command(
-                        f'''
-                        cd {work_dir}
-                        plink --bfile {plink_ancestry}_merged.chr{chrom_str} \\
-                        --clump {input_assoc_file} \\
-                        --clump-p1 {args.clump_p1} \\
-                        --clump-p2 {args.clump_p2} \\
-                        --clump-r2 {args.clump_r2} \\
-                        --clump-kb {args.clump_kb} \\
-                        --out {j_clump.ofile}
-                        ''')
+                    if dynamic:
+                        j_clump.command("cat > /io/gwas_clumping.R <<'AOU_DYNAMIC_R'\n" + worker_code + "\nAOU_DYNAMIC_R")
+                        worker_args = [str(input_assoc_file), f'{work_dir}/{plink_ancestry}_merged.chr{chrom_str}',
+                                       str(j_clump.ofile), str(args.dynamic_chisq), str(args.clump_kb),
+                                       str(args.clump_p1), str(args.clump_p2),
+                                       str(args.dynamic_zero_p_floor) if args.dynamic_zero_p_floor is not None else 'none']
+                        j_clump.command('Rscript /io/gwas_clumping.R --dynamic-worker ' + ' '.join(shlex.quote(x) for x in worker_args))
+                    else:
+                        # Run PLINK clumping with the filtered files
+                        j_clump.command(
+                            f'''
+                            cd {work_dir}
+                            plink --bfile {plink_ancestry}_merged.chr{chrom_str} \\
+                            --clump {input_assoc_file} \\
+                            --clump-p1 {args.clump_p1} \\
+                            --clump-p2 {args.clump_p2} \\
+                            --clump-r2 {args.clump_r2} \\
+                            --clump-kb {args.clump_kb} \\
+                            --out {j_clump.ofile}
+                            ''')
 
                     b.write_output(j_clump.ofile, f'{output_prefix}/results/phenotype_{pheno}/{anc}_{pheno}_chr{chrom_str}') 
 
@@ -473,7 +655,7 @@ def main(args):
             break
     
     if not args.dataproc:
-        b.run()
+        submit_nonempty_batch(b)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -481,7 +663,7 @@ if __name__ == "__main__":
         "--billing-project",
         help="Name of the billing project",
         nargs="?",
-        default='all-by-aou'
+        default='all-by-aou-fy27'
     )
     parser.add_argument(
         "--tmp-bucket",
@@ -512,7 +694,7 @@ if __name__ == "__main__":
         "--output-path",
         help="Path to the output directory",
         nargs="?",
-        default='gs://aou_wlu/v8_analysis/clumped_results'
+        default=None
     )
     parser.add_argument(
         "--test",
@@ -585,6 +767,21 @@ if __name__ == "__main__":
         type=int,
         default=None
     )
+    parser.add_argument('--clumped-index', help='Existing clumped Hail Table: selects trait/chromosome scope only, never substitutes pruned leads for original candidates.')
+    parser.add_argument('--prepare-assoc-only', action='store_true',
+                        help='Rebuild missing original candidate files across requested traits; does not submit clumping jobs.')
+    parser.add_argument('--results-root', default=RESULT_BUCKET, help='Source GWAS root containing ht_results.')
+    parser.add_argument('--clump-method', choices=['fixed', 'finngen'], default='fixed',
+                        help='FinnGen: per-lead r2 = dynamic_chisq / chi2(P), with no fixed-r2 cap.')
+    parser.add_argument('--dynamic-chisq', type=float, default=5.0)
+    parser.add_argument('--dynamic-zero-p-floor', type=float, default=None,
+                        help='Explicit approximation for P=0; otherwise fail rather than invent significance. Recorded in settings.')
+    parser.add_argument('--assoc-input-path', default='gs://aou_wlu/v8_analysis/clumped_results',
+                        help='Existing original assoc_files root for FinnGen mode (not clumped lead files).')
+    parser.add_argument('--phenotypes', help='Comma-separated phenotype IDs for a scoped run.')
+    parser.add_argument('--chromosomes', help='Comma-separated chromosomes (e.g. 22 or 1,2,X).')
+    parser.add_argument('--max-jobs', type=int, default=None,
+                        help='Maximum new preparation/clumping jobs per invocation, across all ancestries. Completed outputs do not count.')
     args = parser.parse_args()
 
     main(args)
@@ -592,3 +789,25 @@ if __name__ == "__main__":
 # Example usage:
 # python gwas_clumping.py --test --ancestries EUR
 # python gwas_clumping.py --ancestries EUR,AFR --clump-p1 5e-8 --overwrite
+
+# FinnGen pilot (run by user; submits one Hail Batch chromosome job):
+# python gwas_clumping.py --billing-project all-by-aou-fy27 --clump-method finngen --dynamic-chisq 5 --clump-kb 500 \
+#   --ancestries EUR --phenotypes height --chromosomes 22 \
+#   --skip-data-prep --skip-merge --skip-pheno-prep
+# Results default to gs://aou_wlu/v8_analysis/clumped_results_finngen.
+# Original unpruned assoc_files and ancestry-specific merged PLINK data are reused;
+# META retains the existing ALL pooled LD panel (not a FinnGen Finnish LD panel).
+# After reviewing pilot logs/resources, omit --phenotypes/--chromosomes for expansion.
+# P=0 is rejected by default. --dynamic-zero-p-floor 1e-300 is an explicit,
+# recorded approximation only; positive textual P values such as 1e-500 work exactly.
+# Aggregate completed results with:
+# Rscript gwas_clumping.R gs://aou_wlu/v8_analysis/clumped_results_finngen \
+#   all_finngen_clumped_annotated.tsv
+
+# If assoc_files were not retained, rebuild the missing intermediates first:
+# python gwas_clumping.py --billing-project all-by-aou-fy27 --clump-method finngen \
+#   --prepare-assoc-only --clumped-index gs://aou_wlu/v8_analysis/all_clumped_variant_sig_annotated.ht \
+#   --assoc-input-path gs://aou_wlu/v8_analysis/finngen_clumping_inputs
+# Wait for that preparation batch to finish. Use the same --clumped-index and
+# --assoc-input-path in the subsequent clumping command. The index selects scope,
+# never substitutes LD-pruned leads for the original significant candidates.

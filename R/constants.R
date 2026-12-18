@@ -1,5 +1,67 @@
-source('~/CHARR/R/constants.R')
-source('~/Partners HealthCare Dropbox/Wenhan Lu/github_repo/ukbb_exomes_pleiotropy/R/constants.R')
+# Shared plotting dependencies and styles.
+library(ggplot2)
+library(tidyr)
+library(readr)
+library(purrr)
+library(stringr)
+library(tibble)
+library(magrittr)
+library(scales)
+library(broom)
+library(cowplot)
+library(ggpubr)
+library(patchwork)
+library(RColorBrewer)
+library(ggrepel)
+library(grid)
+library(data.table)
+library(ggsci)
+library(ComplexUpset)
+library(dplyr)
+
+theme_set(theme_classic())
+
+# Palettes and annotation labels used by the production figures.
+color_afr <- "#941494"
+color_amr <- "#ED1E24"
+color_eas <- "#108C44"
+color_eur <- "#6AA5CD"
+color_lof <- "#9D1309"
+color_mis <- "#FF6103"
+color_nfe <- "#6AA5CD"
+color_os <- "#74099E"
+color_oth <- "#ABB9B9"
+color_sas <- "#FF9912"
+color_syn <- "#AAAAAA"
+annotation_types <- c('pLoF', 'missense|LC', 'synonymous')
+annotation_names <- c('pLoF', 'Missense', 'Synonymous')
+names(annotation_names) <- annotation_types
+colors <- c(synonymous_variant = color_syn, missense_variant = color_mis,
+            stop_gained = color_lof, Synonymous = color_syn, Missense = color_mis,
+            synonymous = color_syn, missense = color_mis, nonsense = color_lof,
+            'Other splice' = color_os, LoF = color_lof, pLoF = color_lof,
+            'missense|LC' = color_mis)
+annotation_types2 <- c(annotation_types, 'pLoF|missense|LC')
+annotation_names2 <- c(annotation_names, 'pLoF|Missense')
+names(annotation_names2) <- annotation_types2
+colors2 <- c(colors, 'pLoF|missense|LC' = '#FFA600')
+icd_colors <- c(A = "#B2341E", B = "#B2341E", C = "#DC632C", D = "#AFA148", E = "#808080", F = "#90BEBE", G = "#B07F80",
+H1 = "#841E62", H2 = "#8EA870", I = "#364C63", J = "#504F1F", K = "#CA7D05", L = "#709DE2", M = "#002FA7",
+N = "#FBC9BE", O = "#EDB235", P = "#4C0009", Q = "#C4AE94", R = "#CCE1F4", S = "#97A1CD", T = "#97A1CD",
+V = "#A96BA6", Y = "#A96BA6", Z = "#4E8717")
+
+annotation_color_scale = scale_colour_manual(name = "Annotation", values = colors, breaks = annotation_types,
+    labels = annotation_names)
+annotation_fill_scale = scale_fill_manual(name = "Annotation", values = colors, breaks = annotation_types,
+    labels = annotation_names)
+annotation_color_scale2 = scale_color_manual(name = "Annotation", values = colors2, breaks = annotation_types2,
+    labels = annotation_names2)
+themes = theme(plot.title = element_text(hjust = 0.5, color = "Black", size = 10, face = "bold"), axis.text = element_text(color = "Black",
+    size = 8), axis.title = element_text(color = "Black", size = 10, face = "bold"), legend.title = element_text(color = "Black",
+    size = 10, face = "bold"), legend.text = element_text(color = "Black", size = 10), legend.position = "top",
+    legend.box = "vertical", strip.text = element_text(color = "Black", size = 10), strip.background = element_rect(color = "black",
+        size = 0.5, linetype = "solid"))
+
 # library(gg.layers)
 # install.packages("ggrastr", dependencies = TRUE)
 # install.packages("R.utils", dependencies = TRUE)
@@ -143,6 +205,10 @@ scientific_10 <- function(x) {
 }
 
 output_figure <- function(figure, folder, name, height, width){
+  if (folder == 'supplement') {
+    name <- sub('^supp_figure(?=[0-9])', 'supp_figure_', name, perl = TRUE)
+    if (!startsWith(name, 'supp_figure_')) name <- paste0('supp_figure_', name)
+  }
   png(paste0('~/Dropbox (Partners HealthCare)/aou_v8/figures/', folder, '/', name, '.png'), width=width, height=height, units = 'in', res = 300)
   print(figure)
   dev.off()
@@ -297,48 +363,70 @@ load_sample_filtered_pheno_summary <- function(){
 
 # Fast GCS reader: gsutil -> tempfile -> read -> cleanup
 # Supports: csv/tsv/txt, rds, RData, parquet, feather, fst (auto-detect by extension)
-read_gcs_fast <- function(gcs_uri, format = NULL, ...) {
-  gsutil <- "/Users/wlu/google-cloud-sdk/bin/gsutil"
-  if (!file.exists(gsutil)) {
-    stop("Real gsutil not found at: ", gsutil,
-         "\nInstall Google Cloud SDK or update the path in read_gcs_fast().")
+read_gcs_fast <- function(gcs_uri, format = NULL, ..., gsutil = NULL) {
+  if (is.null(gsutil)) {
+    candidates <- c(
+      "/Users/wlu/google-cloud-sdk/bin/gsutil",
+      Sys.which("gsutil")
+    )
+    candidates <- unique(candidates[nzchar(candidates)])
+    gsutil <- candidates[file.exists(candidates)][1]
+  }
+
+  if (is.na(gsutil) || length(gsutil) == 0 || !nzchar(gsutil) || !file.exists(gsutil)) {
+    stop("No usable gsutil found.")
   }
   
-  # Figure out extension & tempfile
   uri_path <- sub("^gs://[^/]+/", "", gcs_uri)
   ext <- tools::file_ext(uri_path)
   base_ext <- if (tolower(ext) == "gz") tools::file_ext(tools::file_path_sans_ext(uri_path)) else ext
   fmt <- tolower(if (!is.null(format)) format else if (tolower(ext) == "gz") base_ext else ext)
   tmp <- tempfile(fileext = if (nzchar(ext)) paste0(".", ext) else "")
-  
   on.exit(unlink(tmp), add = TRUE)
   
-  # Copy down with *real* gsutil (bypasses PATH / wrapper)
   res <- tryCatch(
     system2(gsutil, c("cp", gcs_uri, tmp), stdout = TRUE, stderr = TRUE),
     error = function(e) e
   )
+
+  # Large composite objects cannot be checked efficiently when compiled crcmod
+  # is unavailable. Ordinary downloads retain gsutil's default checksum policy;
+  # only retry this specific failure without the slow CRC32C check.
+  status <- attr(res, "status")
+  crcmod_failure <- !inherits(res, "error") &&
+    !is.null(status) && status != 0 &&
+    any(grepl("crcmod|composite object", res, ignore.case = TRUE))
+  if (crcmod_failure) {
+    unlink(tmp)
+    message("Compiled crcmod is unavailable; retrying composite download.")
+    res <- tryCatch(
+      system2(
+        gsutil,
+        c("-o", "GSUtil:check_hashes=if_fast_else_skip", "cp", gcs_uri, tmp),
+        stdout = TRUE,
+        stderr = TRUE
+      ),
+      error = function(e) e
+    )
+  }
+
   status <- attr(res, "status")
   if (inherits(res, "error") || (!is.null(status) && status != 0) || !file.exists(tmp)) {
     msg <- paste(c("gsutil copy failed.", if (length(res)) res else NULL), collapse = "\n")
     stop(msg)
   }
   
-  # Reader dispatch
   switch(fmt,
          "csv" = { if (!requireNamespace("data.table", quietly = TRUE)) stop("Need data.table"); data.table::fread(tmp, ...) },
          "tsv" = { if (!requireNamespace("data.table", quietly = TRUE)) stop("Need data.table"); data.table::fread(tmp, sep = "\t", ...) },
          "txt" = { if (!requireNamespace("data.table", quietly = TRUE)) stop("Need data.table"); data.table::fread(tmp, ...) },
          "bgz" = { if (!requireNamespace("data.table", quietly = TRUE)) stop("Need data.table"); data.table::fread(tmp, ...) },
-         
          "rds" = readRDS(tmp),
          "rdata" = { e <- new.env(); load(tmp, envir = e); objs <- ls(e); if (length(objs) == 1) e[[objs]] else mget(objs, envir = e) },
-         
          "parquet" = { if (!requireNamespace("arrow", quietly = TRUE)) stop("Need arrow"); arrow::read_parquet(tmp, ...) },
          "feather" = { if (!requireNamespace("arrow", quietly = TRUE)) stop("Need arrow"); arrow::read_feather(tmp, ...) },
          "fst" = { if (!requireNamespace("fst", quietly = TRUE)) stop("Need fst"); fst::read_fst(tmp, ...) },
-         
-         stop(sprintf("Unknown or unsupported format '%s'. Pass format= ('csv','tsv','rds','parquet','feather','fst','rdata').", fmt))
+         stop(sprintf("Unknown or unsupported format '%s'.", fmt))
   )
 }
 
@@ -400,32 +488,32 @@ plot_aou_sample_distribution <- function(ver, raw=T, meta = F, type = 'samples',
   return(p)
 }
 
-obtain_novelty_data_for_plot <- function() {
+obtain_novelty_data_for_plot <- function(root = 'gs://aou_wlu/v8_analysis/revision_v1') {
   join_cols <- c('gene_id', 'gene_symbol', 'annotation', 'phenoname')
   sig_threshold <- 6.7e-7
   
   # Load per-ancestry hits
   ancestries <- c('afr', 'amr', 'eas', 'eur', 'mid', 'sas')
   new_hits <- map_dfr(ancestries, ~read_gcs_fast(
-    paste0('gs://aou_wlu/v8_analysis/aou_ukb_meta/aou_v8_', .x, '_interesting_hits_001.txt.bgz')
-  )) %>% select(-max_MAF)
+    paste0(root, '/aou_v8_', .x, '_interesting_hits_001.txt.bgz')
+  )) %>% dplyr::select(-max_MAF)
   
   # Load phenotype info and meta-analysis signal IDs
   pheno_info <- read_tsv('~/Dropbox (Partners HealthCare)/aou_v8/data/phenotype/aou_v8_phenotype_info_qced_with_meta.tsv')
   pheno_lookup <- pheno_info %>%
-    filter(ancestry == 'META', pheno_sex == 'both') %>%
-    distinct(phenoname, category, description)
+    dplyr::filter(ancestry == 'META', pheno_sex == 'both') %>%
+    dplyr::distinct(phenoname, category, description)
   
-  hits_id <- read_gcs_fast('gs://aou_wlu/v8_analysis/aou_ukb_meta/interesting_meta_lof_signals_v8_001.tsv') %>%
-    distinct()
+  hits_id <- read_gcs_fast(paste0(root, '/interesting_meta_lof_signals_v8_001.tsv')) %>%
+    dplyr::distinct()
   
   # Identify signals significant only in meta-analysis
-  hits_info <- read_gcs_fast('gs://aou_wlu/v8_analysis/aou_ukb_meta/significant_in_meta_only_0.001.txt.bgz') %>%
-    distinct() %>%
-    right_join(hits_id, by = join_cols) %>%
-    filter(META_Pvalue_Burden < sig_threshold & ukb_Pvalue_Burden > sig_threshold & aou_Pvalue_Burden > sig_threshold) %>%
-    select(-description) %>%
-    left_join(pheno_lookup, by = 'phenoname')
+  hits_info <- read_gcs_fast(paste0(root, '/significant_in_meta_only_0.001.txt.bgz')) %>%
+    dplyr::distinct() %>%
+    dplyr::right_join(hits_id, by = join_cols) %>%
+    dplyr::filter(META_Pvalue_Burden < sig_threshold & ukb_Pvalue_Burden > sig_threshold & aou_Pvalue_Burden > sig_threshold) %>%
+    dplyr::select(-description) %>%
+    dplyr::left_join(pheno_lookup, by = 'phenoname')
   
   # Reshape meta-level summary stats into long format
   cohort_map <- list(
@@ -436,42 +524,43 @@ obtain_novelty_data_for_plot <- function() {
   
   formatted_hits_info <- rbind(
     hits_info %>% 
-      select(gene_id, gene_symbol, annotation, phenoname, Pvalue_Burden = aou_Pvalue_Burden, BETA_Burden = aou_BETA_Burden) %>%
-      mutate(SE_Burden = 0, ancestry = 'aou_meta'),
+      dplyr::select(gene_id, gene_symbol, annotation, phenoname, Pvalue_Burden = aou_Pvalue_Burden, BETA_Burden = aou_BETA_Burden) %>%
+      dplyr::mutate(SE_Burden = 0, ancestry = 'aou_meta'),
     hits_info %>% 
-      select(gene_id, gene_symbol, annotation, phenoname, Pvalue_Burden = ukb_Pvalue_Burden, BETA_Burden = ukb_BETA_Burden) %>% 
-      mutate(SE_Burden = 0, ancestry = 'ukb_meta'),
+      dplyr::select(gene_id, gene_symbol, annotation, phenoname, Pvalue_Burden = ukb_Pvalue_Burden, BETA_Burden = ukb_BETA_Burden) %>%
+      dplyr::mutate(SE_Burden = 0, ancestry = 'ukb_meta'),
     hits_info %>% 
-      select(gene_id, gene_symbol, annotation, phenoname, Pvalue_Burden = META_Pvalue_Burden, BETA_Burden = META_Stats_Burden) %>%
-      mutate(SE_Burden = 0, ancestry = 'all_meta')
+      dplyr::select(gene_id, gene_symbol, annotation, phenoname, Pvalue_Burden = META_Pvalue_Burden, BETA_Burden = META_Stats_Burden) %>%
+      dplyr::mutate(SE_Burden = 0, ancestry = 'all_meta')
   )
   
   # Combine per-ancestry and meta-level results
   full_new_hits <- new_hits %>%
-    right_join(hits_info %>% distinct(!!!syms(join_cols)), by = join_cols) %>%
-    bind_rows(formatted_hits_info) %>%
-    mutate(pvalue = if_else(Pvalue_Burden < sig_threshold, 'Significant', 'Non-significant')) %>%
-    left_join(pheno_info %>% distinct(phenoname, description, category), by = 'phenoname') %>%
-    mutate(logP = -log10(Pvalue_Burden),
+    dplyr::right_join(hits_info %>% dplyr::distinct(!!!syms(join_cols)), by = join_cols) %>%
+    dplyr::bind_rows(formatted_hits_info) %>%
+    dplyr::mutate(pvalue = if_else(Pvalue_Burden < sig_threshold, 'Significant', 'Non-significant')) %>%
+    dplyr::left_join(pheno_info %>% dplyr::distinct(phenoname, description, category), by = 'phenoname') %>%
+    dplyr::mutate(logP = -log10(Pvalue_Burden),
            assoc = paste0(str_to_sentence(description), ' ~ ', gene_symbol))
   
-  # Load AI novelty verdicts
+  # Retain existing assessments for surviving selections; new candidates require review.
   ai_results <- read_tsv('~/Dropbox (Partners HealthCare)/aou_v8/data/novelty_check/novelty_analysis_results_meta_burden_001_lof.tsv') %>%
-    transmute(assoc = paste0(str_to_sentence(phenotype), ' ~ ', gene), verdict = verdict_max)
+    dplyr::transmute(assoc = paste0(str_to_sentence(phenotype), ' ~ ', gene), verdict = verdict_max)
   
   # Write supplementary table
-  hits_info %>%
-    mutate(assoc = paste0(str_to_sentence(description), ' ~ ', gene_symbol)) %>%
-    left_join(ai_results, by = 'assoc') %>%
-    write_tsv('~/Dropbox (Partners HealthCare)/aou_v8/tables/supplementary_data7.tsv')
+  if (!identical(Sys.getenv("AOU_MAIN_ONLY"), "1") && !identical(Sys.getenv("AOU_SUPP_ONLY"), "1")) hits_info %>%
+    dplyr::mutate(assoc = paste0(str_to_sentence(description), ' ~ ', gene_symbol)) %>%
+    dplyr::left_join(ai_results, by = 'assoc') %>%
+    write_tsv('~/Dropbox (Partners HealthCare)/aou_v8/tables/supplementary_data7_revision_v1.tsv')
   print(nrow(hits_info))
   
   full_new_hits <- full_new_hits %>%
-    left_join(ai_results, by = 'assoc')
+    dplyr::left_join(ai_results, by = 'assoc')
   return(full_new_hits)
 }
 
-plot_novelty <- function(data, category_name, pop_pattern, indexes = 1:9){
+plot_novelty <- function(data, category_name, pop_pattern, indexes = 1:9, figure_suffix = '', label_width = NULL, circles = FALSE,
+                         label_formatter = identity){
   pops = c('AFR-like', 'AMR-like', 'EAS-like', 'EUR-like', 'MID-like', 'SAS-like', 'AoU META', 'UKB', 'AoU UKB META')
   names(pops) <- c('afr', 'amr', 'eas', 'eur', 'mid','sas', 'aou_meta', 'ukb_meta', 'all_meta')
   label_type = labeller(ancestry = pops, annotation=annotation_names)
@@ -486,7 +575,8 @@ plot_novelty <- function(data, category_name, pop_pattern, indexes = 1:9){
                  'aou_meta'= '#1E275C',
                  'ukb_meta'= '#007FA3',
                  'all_meta' = color_oth)
-  figure_index <- c(lab_measurement='29', physical_measurement='30')
+  if (circles) pop_colors['all_meta'] <- '#374C52'
+  figure_index <- c(lab_measurement='41', physical_measurement='42')
   full_new_hits2 <- data %>%
     filter(ancestry %in% names(pops)[indexes])%>%
     mutate(assoc = if_else(grepl('Vitamin d', assoc), str_replace(assoc, ' d ', ' D '), assoc)) %>%
@@ -504,11 +594,30 @@ plot_novelty <- function(data, category_name, pop_pattern, indexes = 1:9){
   panel2_assocs <- unique_assocs[(midpoint + 1):length(unique_assocs)]
   
   full_new_hits2 <- full_new_hits2 %>%
-    mutate(panel = if_else(assoc %in% panel1_assocs, "1", "2"))
+    dplyr::mutate(panel = dplyr::if_else(assoc %in% panel1_assocs, "1", "2"),
+                  verdict = dplyr::if_else(as.character(verdict) == 'Not found',
+                                           'Novel', as.character(verdict)),
+                  verdict = factor(verdict, levels = c('Novel', 'Hypothesized', 'Existing', 'Established')))
   
   
+  # Wrapped labels need proportional row spacing, not equally spaced rows.
+  # Only presentation coordinates change; all associations and cohorts are kept.
+  if (!is.null(label_width)) {
+    assoc_labels <- stringr::str_wrap(label_formatter(unique_assocs), width = label_width)
+    label_lines <- stringr::str_count(assoc_labels, '\n') + 1
+    row_height <- if (circles) label_lines + 0.3 * (label_lines - 1) else label_lines
+    assoc_positions <- cumsum((row_height + dplyr::lag(row_height, default = 0)) / 2 + 0.15)
+    # Separate facet ranges so expansion cannot show a neighboring facet's labels.
+    assoc_positions[seq_along(assoc_positions) > midpoint] <-
+      assoc_positions[seq_along(assoc_positions) > midpoint] + sum(label_lines) + 10
+    full_new_hits2$assoc <- assoc_positions[match(full_new_hits2$assoc, unique_assocs)]
+  }
+
+  evidence_position <- if (circles) 0 else 0.5
   figure <- full_new_hits2  %>%
-    mutate(verdict = factor(verdict, levels=c( 'Novel','Hypothesized', 'Existing', 'Established'))) %>%
+    dplyr::mutate(verdict = dplyr::if_else(as.character(verdict) == 'Not found',
+                                        'Novel', as.character(verdict)),
+                  verdict = factor(verdict, levels=c('Novel', 'Hypothesized', 'Existing', 'Established'))) %>%
     mutate(BETA_Burden = as.numeric(BETA_Burden),
            log_p_scale = case_when(
              Pvalue_Burden > 0.05 ~ '> 0.05',
@@ -533,11 +642,16 @@ plot_novelty <- function(data, category_name, pop_pattern, indexes = 1:9){
       # pattern_size = 0.5,           # Thickness of the pattern
       inherit.aes = FALSE, alpha = 0.1
     ) +
-    geom_point(aes(color = log_p_scale), size = 3) +   # Circle size = p-value, color = beta
+    geom_point(aes(color = log_p_scale), size = if (circles) 4.6 else 3,
+               shape = if (circles) 16 else 15) +
     geom_point(data = full_new_hits2,
-               aes(x = assoc, y = 0.5, fill = verdict),
-               shape = 21, size = 3, color = "white") +
-    scale_fill_manual(values = c("#D73027", "#F46D43", "#FDAE61", "#FEF6E8"), breaks = c( 'Not found','Hypothesized', 'Existing', 'Established'), name = 'Verdict') +
+               aes(x = assoc, y = evidence_position, fill = verdict),
+               shape = if (circles) 21 else 22, size = if (circles) 4.6 else 3,
+               color = if (circles) 'grey55' else 'white',
+               stroke = if (circles) 0.3 else 0.5) +
+    scale_fill_manual(values = c("#D73027", "#FDAE61", "#FFED29", "#FEF6E8"),
+                      breaks = c('Novel', 'Hypothesized', 'Existing', 'Established'),
+                      labels = c('Not found', 'Hypothesized', 'Existing', 'Established'), name = 'Verdict') +
     scale_color_manual(name = 'Burden Pvalue', values = c("#165B69", "#28A4BD", "#96DBE9", "#EAF8FB"), breaks = rev(c('> 0.05', '> 0.0001', '> 6.7e-7', 'Significant'))) + 
     scale_size_manual(name = NULL, values = c("Significant" = 5, "Non-significant"=3)) + 
     geom_text(aes(label = if_else(BETA_Burden > 0, '+', '-')), color = "gray40", size = 5) +
@@ -550,7 +664,7 @@ plot_novelty <- function(data, category_name, pop_pattern, indexes = 1:9){
       size = 'none'
     )+
     facet_wrap(~ panel, scales = "free_y", ncol = 2)  +
-    theme(axis.text.x = element_text(colour = pop_colors[indexes], size = 8, face = 'bold', angle = 90, hjust = 1),
+    theme(axis.text.x = element_text(colour = pop_colors[indexes], size = 8, angle = 90, hjust = 1),
           
           axis.ticks.x = element_blank(),
           axis.line.x = element_blank(),
@@ -566,17 +680,26 @@ plot_novelty <- function(data, category_name, pop_pattern, indexes = 1:9){
           strip.text = element_blank()
       
     )
+  if (!is.null(label_width)) {
+    figure <- figure + scale_x_continuous(
+      breaks = assoc_positions, labels = assoc_labels,
+      expand = expansion(add = max(row_height) / 2)
+    )
+  }
+  # The shared circle layout is styled and saved by its caller.
+  if (circles) return(figure)
   if(category_name == 'mcc2_phecodex'){
     figure <- figure + 
-      theme(axis.text.y = element_text(size = 10),
+      theme(axis.text.y = element_text(size = 12),
+            axis.text.x = element_text(size = 8),
             legend.title = element_text(size = 12),
             legend.text = element_text(size = 12),
-            legend.margin = margin(0, 0, 0, -200),
+            legend.margin = margin(0, 0, 0, -225),
             legend.box.spacing = unit(0.3, "cm"),
             legend.spacing.x = unit(8, "cm"), 
             
       )
-    output_figure(figure, 'main', paste0('figure4b_', category_name), width=12, height=10)
+    if (!identical(Sys.getenv('AOU_MAIN_ONLY'), '1')) output_figure(figure, 'main', paste0('figure4b_', category_name, figure_suffix), width=12, height=10)
   }else{
     figure <- figure + 
       theme(axis.text.y = element_text(size = 10),
@@ -586,8 +709,65 @@ plot_novelty <- function(data, category_name, pop_pattern, indexes = 1:9){
             legend.box.spacing = unit(1, "cm"),
             legend.spacing.x = unit(8, "cm"), 
       )
-    output_figure(figure, 'supplement', paste0('supp_figure', figure_index[category_name],'_', category_name), width=12, height=10)
+    output_figure(figure, 'supplement', paste0('supp_figure_', figure_index[category_name],'_', category_name, figure_suffix), width=12, height=10)
   }
   return(figure)
 }
 
+
+# Shared by Figure 4a and Supplementary Figure 35c.
+caf_comparison_style <- function() {
+  list(guides(color = guide_colorbar(
+    direction = 'horizontal', title.position = 'left',
+    barwidth = unit(5.5, 'cm'), barheight = unit(0.5, 'cm')
+  )), theme(
+    legend.position = 'top',
+    plot.margin = margin(8, 8, 6, 8),
+    legend.key.size = unit(0.3, "cm"),
+    legend.box.spacing = unit(0, "cm"),
+    legend.box.margin = margin(0, 0, 0, 0),
+    strip.text = element_text(size = 20, face = 'bold')
+  ), axa_themes,
+  theme(axis.text = element_text(size = 18), axis.title = element_text(size = 21),
+        legend.text = element_text(size = 18), legend.title = element_text(size = 19, margin = margin(r = 18))))
+}
+
+# Reserve a minimum label column and measure longer lines with the display font.
+# This keeps the temporary PDF device from substituting its own font metrics.
+element_grob.element_evidence_labels <- function(element, label = '', y = NULL, ...) {
+  text <- grid::textGrob(label, x = unit(1, 'npc') - unit(1.5, 'mm'), y = y,
+                         hjust = 1, vjust = 0.5,
+                         gp = grid::gpar(fontfamily = element$family, fontsize = element$size,
+                                         lineheight = element$lineheight, col = 'black'))
+  lines <- unlist(strsplit(as.character(label), '\n', fixed = TRUE))
+  width_mm <- max(systemfonts::string_width(lines, family = element$family,
+                                             size = element$size, res = 300)) * 25.4 / 300
+  grid::gTree(children = grid::gList(text), widths = unit(max(113, width_mm + 4), 'mm'),
+              heights = unit(1, 'null'), cl = 'titleGrob')
+}
+
+evidence_matrix <- function(data, category_name, pop_pattern, indexes = 1:9,
+                            label_family = 'sans', label_size = 15.5, label_width = 49,
+                            label_formatter = identity, compact_labels = FALSE) {
+  evidence_labels <- element_text(size = label_size, family = label_family, lineheight = 0.9,
+                                  colour = 'black', margin = margin(r = 4))
+  if (!compact_labels) class(evidence_labels) <- c('element_evidence_labels', class(evidence_labels))
+  plot_novelty(data, category_name, pop_pattern, indexes, label_width = label_width, circles = TRUE,
+               label_formatter = label_formatter) +
+  # Reserve a full column before the first cohort for the evidence circles.
+  scale_y_discrete(expand = expansion(add = c(1.65, 0.65))) +
+  theme(legend.margin = margin(0, 0, 0, 0),
+        legend.spacing.x = unit(0.2, 'cm'),
+        legend.box = 'vertical', legend.box.just = 'left', legend.position = 'top',
+        legend.spacing.y = unit(0.6, 'mm'),
+        legend.justification = 'center', legend.location = 'plot',
+        axis.text.y = evidence_labels,
+        axis.text.x = element_text(size = 14, face = 'bold'),
+        legend.text = element_text(size = 15),
+        legend.title = element_text(size = 15, face = 'bold'),
+        legend.key.size = unit(6, 'mm'),
+        legend.box.spacing = unit(0.1, 'cm'),
+        panel.spacing.x = unit(0.4, 'cm')) +
+  guides(fill = guide_legend(title = 'Prior evidence', nrow = 1, override.aes = list(size = 6), order = 1),
+         color = guide_legend(nrow = 1, override.aes = list(size = 6), order = 2))
+}

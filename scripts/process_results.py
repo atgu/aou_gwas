@@ -108,13 +108,13 @@ def main(args):
                 row_keys = ['gene_id', 'gene_symbol', 'annotation', 'max_MAF']
                 col_keys = ['phenoname']
 
-                mt = join_pheno_hts_to_mt(all_hts=all_hts, row_keys=row_keys, col_keys=col_keys, temp_dir=f'{TMP_BUCKET}/new_gene_{pop}' , inner_mode='overwrite')
+                mt = join_pheno_hts_to_mt(all_hts=all_hts, row_keys=row_keys, col_keys=col_keys, temp_dir=f'{TMP_BUCKET}/new_gene_{pop}' , inner_mode='_read_if_exists')
 
                 mt.describe()
                 mt.max_MAF.show()
 
                 if pop == 'meta':
-                    shared_fields = ['interval', 'CHR', 'POS']
+                    shared_fields = ['CHR', 'POS']
                 else:
                     shared_fields = ['MAC',  'Number_rare', 'Number_ultra_rare', 'total_variants', 'interval', 'CHR', 'POS']
                     mt=mt.annotate_entries(total_variants_pheno=mt.total_variants)
@@ -127,7 +127,7 @@ def main(args):
                 mt.describe()
                 mt_path = get_aou_final_results_path(analysis_type=analysis_type, pop=pop, result_type='gene', extension=f'{suffix}mt')
                 print(f'SAVING {pop} {test_type} {result_type} MT to {mt_path}')
-                mt = mt.naive_coalesce(1000).checkpoint(get_aou_final_results_path(analysis_type=analysis_type, pop=pop, result_type='gene', extension=f'{suffix}mt'),
+                mt = mt.naive_coalesce(1000).checkpoint(get_aou_final_results_path(analysis_type=analysis_type, pop=pop, result_type='gene', extension=f'{suffix}new.mt'),
                                                         overwrite=args.overwrite, _read_if_exists=not args.overwrite)
                 mt.describe()
                 print(mt.count())
@@ -141,23 +141,26 @@ def main(args):
                 else:
                     all_variant_outputs = get_files_in_parent_directory(all_phenos_dir, 'variant_results.ht')
                 print(f'Got {len(all_variant_outputs)} HT paths...')
-                all_hts = list(map(lambda x: unify_saige_ht_variant_schema(hl.read_table(x)), all_variant_outputs))
+                # all_hts = list(map(lambda x: unify_saige_ht_variant_schema(hl.read_table(x)), all_variant_outputs[0:5])) # Add back
+
+                all_hts = list(map(lambda x: hl.read_table(x), all_variant_outputs))
 
                 row_keys = ['locus', 'alleles']
                 col_keys = ['phenoname']
                 # inner_mode = '_read_if_exists'
-                mt = join_pheno_hts_to_mt(all_hts=all_hts, row_keys=row_keys, col_keys=col_keys, temp_dir=f"{TMP_BUCKET}/{suffix}variant_{pop}", repartition_final=None, inner_mode=inner_mode)
+                mt = join_pheno_hts_to_mt(all_hts=all_hts, row_keys=row_keys, col_keys=col_keys, temp_dir=f"{TMP_BUCKET}/{suffix}genome_variant_{pop}", repartition_final=20000, inner_mode='_read_if_exists')
 
                 mt.describe()
-                mt = pull_out_fields_from_entries(mt, ['MarkerID'], 'rows',
-                                                  agg_funcs=[lambda x: hl.agg.take(x, 1)[0]] * 1)
+                if pop != 'meta':
+                    mt = pull_out_fields_from_entries(mt, ['MarkerID'], 'rows',
+                                                      agg_funcs=[lambda x: hl.agg.take(x, 1)[0]] * 1)
 
-
+                mt.describe()
                 mt_path = get_aou_final_results_path(analysis_type=analysis_type, pop=pop, result_type='variant',
-                                               extension=f'{suffix}mt')
+                                               extension=f'{suffix}new.mt')
                 print(f'SAVING {pop} {test_type} {result_type} MT to {mt_path}')
 
-                mt = mt.naive_coalesce(1000).checkpoint(mt_path,
+                mt = mt.checkpoint(mt_path,
                     overwrite=args.overwrite, _read_if_exists=not args.overwrite)
                 mt.describe()
                 print(mt.count())
