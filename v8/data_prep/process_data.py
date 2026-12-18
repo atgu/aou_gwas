@@ -18,10 +18,9 @@ from gnomad.utils.filtering import *
 from tqdm import tqdm
 
 TRANCHE = "v8"
-ANCESTRIES = ['AFR', 'AMR', 'EAS', 'EUR', 'MID', 'SAS', 'ALL']
-N_GENE_PER_GROUP = {'all': int(25), 'afr': int(200), 'eur': int(200), 'amr': int(200), 'eas': int(200), 'mid': int(200), 'sas': int(200)}
-# CHUNK_SIZE = {'all': int(6.25e6),'eur': int(1.25e7), "afr": int(2.5e7), "amr": int(2.5e7), "eas": int(2.5e7), "mid": int(2.5e7), "sas": int(2.5e7)}
-CHUNK_SIZE = {'all': int(1.6e6),'eur': int(3.125e6), "afr": int(1.25e7), "amr": int(1.25e7), "eas": int(2.5e7), "mid": int(2.5e7), "sas": int(2.5e7)} # new for smaller EUR and ALL bigger others
+ANCESTRIES = ['AFR', 'AMR', 'EAS', 'EUR', 'MID', 'SAS']
+N_GENE_PER_GROUP = 100
+CHUNK_SIZE = {'all': int(1.25e6),'eur': int(6.25e6), "afr": int(1.25e7), "amr": int(1.25e7), "eas": int(1.25e7), "mid": int(1.25e7), "sas": int(1.25e7)}
 REFERENCE = "GRCh38"
 CHROMOSOMES = list(map(str, range(1, 23))) + ["X", "Y"]
 ANALYSIS_BUCKET = "gs://aou_analysis/v8"
@@ -29,11 +28,11 @@ MY_BUCKET = 'gs://aou_wlu'
 TMP_BUCKET = 'gs://aou_tmp/v8'
 DATA_PATH = f'{ANALYSIS_BUCKET}/data'
 ORIGINAL_GATE_PHENO_DIR = f'{DATA_PATH}/phenotype/gate'
-ORIGINAL_GENO_ROOT = 'gs://fc-aou-datasets-controlled/v8' # https://batch.hail.is/batches/8251999
-ORIGINAL_GENO_DIR = f'{ORIGINAL_GENO_ROOT}/wgs/short_read/snpindel' # https://batch.hail.is/batches/8252511/jobs/1
+ORIGINAL_GENO_ROOT = 'gs://fc-aou-datasets-controlled/v8' # https://batch.hail.is/batches/8251999 
+ORIGINAL_GENO_DIR = f'{ORIGINAL_GENO_ROOT}/wgs/short_read/snpindel' # https://batch.hail.is/batches/8252511/jobs/1 
 ORIGINAL_VDS_PATH = f'{ORIGINAL_GENO_DIR}/vds/hail.vds' # https://batch.hail.is/batches/8256092/jobs/1
-ORIGINAL_AUX_DIR = f'{ORIGINAL_GENO_DIR}/aux' # https://batch.hail.is/batches/8252513/jobs/1
-ORIGINAL_QC_PATH = f'{ORIGINAL_AUX_DIR}/qc/genomic_metrics.tsv'
+ORIGINAL_AUX_DIR = f'{ORIGINAL_GENO_DIR}/aux' # https://batch.hail.is/batches/8252513/jobs/1 
+ORIGINAL_QC_PATH = f'{ORIGINAL_AUX_DIR}/qc/genomic_metrics.tsv' 
 ORIGINAL_ALL_SAMPLE_PATH = f'{ORIGINAL_AUX_DIR}/qc/all_samples.tsv'
 ORIGINAL_FLAGGED_SAMPLE_PATH = f'{ORIGINAL_AUX_DIR}/qc/flagged_samples.tsv'
 ORIGINAL_RELATED_PATH = f'{ORIGINAL_AUX_DIR}/relatedness/relatedness_flagged_samples.tsv'
@@ -44,26 +43,24 @@ ORIGINAL_EXOME_DIR = f'{ORIGINAL_GENO_DIR}/exome' # https://batch.hail.is/batche
 ORIGINAL_ACAF_DIR = f'{ORIGINAL_GENO_DIR}/acaf_threshold' # https://batch.hail.is/batches/8253893/jobs/1
 
 ORIGINAL_DATA_ROOT = 'gs://allxall-phenotypes-v2' # https://batch.hail.is/batches/8254254/jobs/1
-ORIGINTAL_PHENO_DIR = f'{ORIGINAL_DATA_ROOT}/2025-05-14/phenotype_data' # https://batch.hail.is/batches/8257974/jobs/1
-MHWB_PHENO_DIR = f'{ORIGINAL_DATA_ROOT}/2025-07-23/phenotype_data'
-# gs://allxall-phenotypes-v2/2025-07-23/phenotype_data/mhwb_survey_table.parquet
+ORIGINTAL_PHENO_DIR = f'{ORIGINAL_DATA_ROOT}/2025-05-14/phenotype_data' # https://batch.hail.is/batches/8257974/jobs/1 
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/r_drug_table.parquet
-# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/mcc2_phecode_table.parquet
+# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/mcc2_phecode_table.parquet 
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/mcc2_phecodex_table.parquet
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/lab_measurement_table.parquet
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/physical_measurement_table.parquet
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/pfhh_survey_table.parquet
 
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/ancestry_preds.parquet
-# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/participant_level_age_covariates.parquet
-# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/demographic_table.parquet
+# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/participant_level_age_covariates.parquet 
+# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/demographic_table.parquet 
 
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/drug_ages.parquet
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/drug_cases_long.parquet
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/phecode_NAs_long.parquet
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/phecodex_NAs_long.parquet
-# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/phecode_cases_long.parquet
-# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/phecodex_cases_long.parquet
+# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/phecode_cases_long.parquet 
+# gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/phecodex_cases_long.parquet 
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/drugs_controls_long1.parquet # 1-20
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/phecode_controls_long1.parquet # 1-9
 # gs://allxall-phenotypes-v2/2025-05-14/phenotype_data/phecodex_controls_long1.parquet # 1-17
@@ -73,7 +70,7 @@ ORIGINAL_DEMO_PATH = f'{ORIGINAL_DATA_ROOT}/2025-04-16/demographics_table.ht'
 ORIGINAL_VAT_PATH = f'{ORIGINAL_DATA_ROOT}/2025-04-17/vat'
 ORIGINAL_PCA_PATH = f'{ORIGINAL_DATA_ROOT}/2025-04-18/pca' # https://batch.hail.is/batches/8251124/jobs/1
 ORIGINAL_CALLSTATS_PATH = f'{ORIGINAL_DATA_ROOT}/2025-04-16/call_stats'
-ORIGINAL_GRM_PATH = f'{ORIGINAL_DATA_ROOT}/2025-04-16/grm' # https://batch.hail.is/batches/8254285/jobs/1
+ORIGINAL_GRM_PATH = f'{ORIGINAL_DATA_ROOT}/2025-04-16/grm' # https://batch.hail.is/batches/8254285/jobs/1 
 ORIGINAL_RANDOM_PATH = f'{ORIGINAL_DATA_ROOT}/2025-04-16/random_pheno' # https://batch.hail.is/batches/8252587/jobs/1
 ORIGINAL_HARD_FILTER = f'{ORIGINAL_DATA_ROOT}/2025-04-16/hard_filtered_samples.ht'
 
@@ -81,13 +78,13 @@ ORIGINAL_SOME_PATH ='gs://fc-secure-a960b16c-83a7-4026-b29d-72617355519a'
 
 EXOME_MT_PATH = f'gs://fc-aou-datasets-controlled/v8/wgs/short_read/snpindel/exome/splitMT/hail.mt'
 ACAF_MT_PATH =  f'gs://fc-aou-datasets-controlled/v8/wgs/short_read/snpindel/acaf_threshold/splitMT/hail.mt'
-PHENO_CATEGORIES = ['physical_measurement', 'r_drug', 'pfhh_survey', 'random_pheno', 'onset', 'progression', 'lab_measurement', 'mcc2_phecode', 'mcc2_phecodex', 'mhwb_survey']
+PHENO_CATEGORIES = ['physical_measurement', 'r_drug', 'pfhh_survey', 'random_pheno', 'onset', 'progression', 'lab_measurement', 'mcc2_phecode', 'mcc2_phecodex']
 GATE_CATEGORIES = ['onset', 'progression']
-BINARY_CATEGORIES = ['r_drug', 'pfhh_survey', 'mcc2_phecode', 'mcc2_phecodex', 'mhwb_survey']
+BINARY_CATEGORIES = ['r_drug', 'pfhh_survey', 'mcc2_phecode', 'mcc2_phecodex']
 QUANTITATIVE_CATEGORIES = ['physical_measurement', 'lab_measurement']
 
-FILENAMES = PHENO_CATEGORIES + ['ancestry_preds', 'participant_level_age_covariates', 'demographic_table',
- 'drug_ages', 'drug_cases_long', 'phecode_NAs_long', 'phecodex_NAs_long',
+FILENAMES = PHENO_CATEGORIES + ['ancestry_preds', 'participant_level_age_covariates', 'demographic_table', 
+ 'drug_ages', 'drug_cases_long', 'phecode_NAs_long', 'phecodex_NAs_long', 
  'phecode_cases_long', 'phecodex_cases_long'] + \
     [f'drugs_controls_long{i}' for i in range(1, 21)] + \
     [f'phecode_controls_long{i}' for i in range(1, 10)] + \
@@ -153,7 +150,7 @@ def annotate_adj(
 def get_filtered_mt(mt_type: hl.tstr,
                     sample_ids: hl.Table,
                     ancestry: str='all',
-                    filter_samples: bool=True,
+                    filter_samples: bool=True, 
                     filter_variants: bool=True,
                     prune_samples:bool=True,
                     adj_filter: bool=True):
@@ -173,11 +170,10 @@ def get_filtered_mt(mt_type: hl.tstr,
         mt = hl.read_matrix_table(anc_mt_path)
         print(mt._force_count_cols())
     else:
-        if not hfs.exists(f'{anc_mt_path}/_SUCCESS'):
-            mt = hl.read_matrix_table(anc_mt_path)
-            mt = mt.filter_entries(hl.is_missing(mt.FT) | (mt.FT == 'PASS'))
-            mt = mt.naive_coalesce(20000).checkpoint(anc_mt_path, overwrite=True)
-        mt = hl.read_matrix_table(anc_mt_path)
+        mt_path = ACAF_MT_PATH if mt_type=='ACAF' else EXOME_MT_PATH
+        mt = hl.read_matrix_table(mt_path)
+        mt = mt.filter_entries(hl.is_missing(mt.FT) | (mt.FT == 'PASS'))
+        mt = mt.naive_coalesce(20000).checkpoint(anc_mt_path, overwrite=True)
         print(mt.count())
 
     if filter_variants:
@@ -185,19 +181,26 @@ def get_filtered_mt(mt_type: hl.tstr,
         mt = mt.filter_rows(
             (mt.info.AC[0] > 0)
         )
-
+        
     if filter_samples:
         print(f'Filtering to samples with sex, ancestry defined and age <= 100...')
         mt = mt.filter_cols(hl.is_defined(sample_ids[mt.col_key]))
-
+        
     if prune_samples:
         print(f'[{mt_type}] Filtering to samples pruned from the PCA centroid pipeline...')
-        pca_pruned_sample_path = f'{DATA_PATH}/utils/aou_v8_sample_meta.ht'
-        pruned_ht = hl.read_table(pca_pruned_sample_path)
+        pca_pruned_sample_tsv = f'{DATA_PATH}/utils/pca/results/aou_{ancestry.lower()}_centroid_pruned.tsv'
+        pca_pruned_sample_path = f'{DATA_PATH}/utils/pca/results/{ancestry.lower()}_pca_centroid_pruned.ht'
+        overwrite_pruned_ht = True
+        if hfs.exists(pca_pruned_sample_tsv):
+            if not hfs.exists(f'{pca_pruned_sample_path}/_SUCCESS') or overwrite_pruned_ht:
+                pruned_ht = hl.import_table(pca_pruned_sample_tsv, delimiter='\t', key='s', types = {'s':hl.tstr})
+                pruned_ht = pruned_ht.checkpoint(pca_pruned_sample_path, overwrite=overwrite_pruned_ht)
+            else: 
+                pruned_ht = hl.read_table(pca_pruned_sample_path)
         print(pruned_ht.count())
-        print(pruned_ht.aggregate(hl.agg.counter(pruned_ht.ancestry)))
+        pruned_ht = hl.read_table(pca_pruned_sample_path)
         mt = mt.filter_cols(hl.is_defined(pruned_ht[mt.col_key]))
-
+        
     if adj_filter:
         """
        Filter genotypes to adj criteria - Default:
@@ -207,13 +210,7 @@ def get_filtered_mt(mt_type: hl.tstr,
         mt = annotate_adj(mt)
         mt = mt.filter_entries(mt.adj)
         mt = mt.filter_rows(hl.agg.any(mt.GT.n_alt_alleles() >0))
-
-        print('Filtering out chrY from Female samlples....')
-        demo_ht = hl.read_table('gs://aou_analysis/v8/data/utils/aou_v8_demographic.ht')
-        mt = mt.annotate_cols(sex_at_birth = demo_ht[mt.col_key].sex_at_birth)
-        mt = mt.annotate_entries(female_chrY = (mt.sex_at_birth == 'Female') & (mt.locus.contig == 'chrY'))
-        mt = mt.filter_entries(~mt.female_chrY)
-
+    
     return mt
 
 def group_gene_interval(gtf, n, path, overwrite=False):
@@ -370,8 +367,8 @@ def update_gene_interval(n_genes_per_group, overwrite=False):
     ht = hl.read_table(gene_interval_path)
     ht.describe()
     ht = ht.annotate(n_genes = hl.len(ht.genes))
-    ht.filter(ht.n_genes > n_genes_per_group).show(100)
-    ht.filter(ht.n_genes < n_genes_per_group/2).show(100)
+    ht.filter(ht.n_genes > N_GENE_PER_GROUP).show(100)
+    ht.filter(ht.n_genes < N_GENE_PER_GROUP/2).show(100)
     print(ht.aggregate(hl.agg.counter(ht.n_genes)))
     print(ht.count())
 
@@ -399,19 +396,16 @@ def check_path(path = ORIGINAL_DATA_ROOT):
 
 def copy_files(original_path, target_path):
     hl.hadoop_copy(original_path, target_path)
-
+ 
 def write_raw_phenotype_ht(name, overwrite=False):
-    # https://batch.hail.is/batches/8259477
+    # https://batch.hail.is/batches/8259477 
     back = hl.current_backend()
     spark = back._spark_session
     if name in PHENO_CATEGORIES:
         filename = f'{name}_table'
     else:
         filename = name
-    if name == 'mhwb_survey':
-        parquetFile = spark.read.parquet(f"{MHWB_PHENO_DIR}/{filename}.parquet")
-    else:
-        parquetFile = spark.read.parquet(f"{ORIGINTAL_PHENO_DIR}/{filename}.parquet")
+    parquetFile = spark.read.parquet(f"{ORIGINTAL_PHENO_DIR}/{filename}.parquet")
     ht = hl.Table.from_spark(parquetFile)
     ht.describe()
     if name not in PHENO_CATEGORIES and name not in ['ancestry_preds', 'participant_level_age_covariates', 'demographic_table']:
@@ -475,12 +469,12 @@ def write_gate_pheno_ht(b, name, threshold=200, overwrite=False):
         # https://batch.hail.is/batches/8254736
         raw_pheno_root = f'{DATA_PATH}/phenotype/raw/{name}'
         raw_pheno_path = f'{raw_pheno_root}/{phenoname}.ht'
-        if not hl.hadoop_exists(raw_pheno_path):
+        if not hl.hadoop_exists(raw_pheno_path):      
             ht = hl.import_table(
                 raw_pheno_path.replace('.ht', '.tsv'),
-                key='s',
-                types={'s': hl.tstr},
-                impute=True,
+                key='s', 
+                types={'s': hl.tstr}, 
+                impute=True, 
                 delimiter='\t'
                 )
             ht.describe()
@@ -514,7 +508,7 @@ def write_gate_pheno_ht(b, name, threshold=200, overwrite=False):
         ht.describe()
         print(ht.count())
         ht.export(f'{DATA_PATH}/phenotype/summary/{name}_summary_processed.txt.bgz')
-
+            
     phenos_to_process = hl.import_table(f'{DATA_PATH}/phenotype/summary/INCLUDE_GWAS_{threshold}+_cases.tsv', no_header=True)
     phenos_to_process = list(phenos_to_process.aggregate(hl.agg.collect_as_set(phenos_to_process.f0)))
     if name == 'onset':
@@ -522,7 +516,7 @@ def write_gate_pheno_ht(b, name, threshold=200, overwrite=False):
     elif name == 'progression':
         phenos_to_process = [pheno for pheno in phenos_to_process if not pheno.startswith('Birth')]
     print(f'Number of {name} phenotypes with N_cases >= {threshold}: {len(phenos_to_process)}')
-
+    
     pheno_job = None
     for phenoname in phenos_to_process:
         if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/{name}/{phenoname}.ht/_SUCCESS'):
@@ -537,7 +531,7 @@ def write_gate_pheno_ht(b, name, threshold=200, overwrite=False):
         if pheno_job is not None:
             summary_job.depends_on(pheno_job)
         summary_job.call(summarize_processed_phenotypes, name, phenos_to_process, overwrite=overwrite)
-
+    
 def process_quantitative_phenotypes(overwrite):
     path = f'{DATA_PATH}/phenotype/physical_measurement.ht'
     if not hl.hadoop_exists(f'{path}/_SUCCESS') or overwrite:
@@ -567,31 +561,13 @@ def process_quantitative_phenotypes(overwrite):
 def summarize_raw_binary_phenotypes(name, overwrite):
     # https://batch.hail.is/batches/8259474
     mt = hl.read_matrix_table(f'{DATA_PATH}/phenotype/raw/{name}.mt')
-    mt = mt.key_rows_by()
-    mt = mt.key_rows_by(person_id = hl.str(mt.person_id))
-    pca_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_global_pca.ht')
-    hard_filter_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_hard_filter.ht')
-    mt = mt.annotate_rows(ancestry=pca_ht[mt.row_key].ancestry_pred)
-    mt = mt.annotate_rows(high_quality = hl.is_defined(hard_filter_ht[mt.row_key]))
-    mt = mt.annotate_cols(n_cases_raw = hl.agg.count_where(mt.value),
-                      n_controls_raw = hl.agg.count_where(~mt.value),
-                      n_missing_raw = hl.agg.count_where(hl.is_missing(mt.value)),
-                      n_cases_by_ancestry_raw=hl.agg.group_by(mt.ancestry, hl.agg.count_where(mt.value)),
-                      n_controls_by_ancestry_raw=hl.agg.group_by(mt.ancestry, hl.agg.count_where(~mt.value)),
-                      n_samples_defined_by_ancestry_raw=hl.agg.group_by(mt.ancestry, hl.agg.count_where(hl.is_defined(mt.value))),
-                      )
-    ancestries =list(pca_ht.aggregate(hl.agg.collect_as_set(pca_ht.ancestry_pred)))
-    mt = mt.annotate_cols(**{f'n_cases_{ancestry}_raw': mt.n_cases_by_ancestry_raw.get(ancestry) for ancestry in ancestries},
-                          **{f'n_controls_{ancestry}_raw': mt.n_controls_by_ancestry_raw.get(ancestry) for ancestry in ancestries},
-                          **{f'n_samples_defined_{ancestry}_raw': mt.n_samples_defined_by_ancestry_raw.get(ancestry) for ancestry in ancestries},
-                          )
-    mt = mt.annotate_cols(n_cases = hl.agg.count_where(mt.value & mt.high_quality),
-                      n_controls = hl.agg.count_where(~mt.value & mt.high_quality),
-                      n_missing = hl.agg.count_where(hl.is_missing(mt.value) & mt.high_quality))
+    mt = mt.annotate_cols(n_cases = hl.agg.count_where(mt.value),
+                      n_controls = hl.agg.count_where(~mt.value),
+                      n_missing = hl.agg.count_where(hl.is_missing(mt.value)))
     if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/summary/{name}_raw_summary.ht/_SUCCESS'):
         overwrite = True
     summary_ht = mt.cols().checkpoint(f'{DATA_PATH}/phenotype/summary/{name}_raw_summary.ht', overwrite=overwrite, _read_if_exists= not overwrite)
-    if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/summary/{name}_raw_summary.txt.bgz') or overwrite:
+    if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/summary/{name}_raw_summary.txt.bgz'):
         summary_ht.export(f'{DATA_PATH}/phenotype/summary/{name}_raw_summary.txt.bgz')
     return summary_ht
 
@@ -637,7 +613,7 @@ def summarize_lab_measurement(overwrite=False):
     ht = ht.key_by()
     ht = ht.annotate(person_id = hl.str(ht.person_id))
     ht = ht.key_by('person_id')
-    ht = ht.annotate(ancestry = meta_ht[ht.key].ancestry,
+    ht = ht.annotate(ancestry = meta_ht[ht.key].ancestry, 
                      sex = meta_ht[ht.key].sex)
     qc_lab_ht = ht.filter(hl.is_defined(ht.ancestry))
     qc_summary_both_ht = qc_lab_ht.group_by('ancestry', 'measurement_concept_id').aggregate(n_cases = hl.agg.count())
@@ -646,7 +622,7 @@ def summarize_lab_measurement(overwrite=False):
     qc_summary_both_ht = qc_summary_both_ht.key_by('phenoname')
     qc_summary_both_ht.describe()
     qc_summary_both_ht = qc_summary_both_ht.checkpoint(f'{DATA_PATH}/phenotype/summary/lab_measurement_both_summary.ht', overwrite=overwrite, _read_if_exists= not overwrite)
-
+    
     qc_summary_male_ht = qc_lab_ht.filter(qc_lab_ht.sex == 1)
     qc_summary_male_ht = qc_summary_male_ht.group_by('ancestry', 'measurement_concept_id').aggregate(n_cases = hl.agg.count())
     qc_summary_male_ht = qc_summary_male_ht.key_by()
@@ -662,7 +638,7 @@ def summarize_lab_measurement(overwrite=False):
     qc_summary_female_ht = qc_summary_female_ht.key_by('phenoname')
     qc_summary_female_ht.describe()
     qc_summary_female_ht = qc_summary_female_ht.checkpoint(f'{DATA_PATH}/phenotype/summary/lab_measurement_female_summary.ht', overwrite=overwrite, _read_if_exists= not overwrite)
-
+    
     qc_summary_both_ht = qc_summary_both_ht.key_by('phenoname')
     qc_summary_male_ht = qc_summary_male_ht.key_by('phenoname')
     qc_summary_female_ht = qc_summary_female_ht.key_by('phenoname')
@@ -674,38 +650,29 @@ def summarize_lab_measurement(overwrite=False):
     qc_summary_ht.export(f'{DATA_PATH}/phenotype/summary/lab_measurement_summary.txt.bgz')
 
 def write_annotated_lab_ht(b, overwrite = False):
-    # https://batch.hail.is/batches/8264558/jobs/1
-    if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/lab_measurement/lab_measurement_full_annotated.ht/_SUCCESS') or overwrite:
+    if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/lab_measurement/lab_measurement_full_annotated.ht/_SUCCESS'):
         raw_lab_ht = hl.read_table(f'{DATA_PATH}/phenotype/raw/lab_measurement.ht')
+        meta_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_sample_meta.ht')
         raw_lab_ht = raw_lab_ht.key_by()
         raw_lab_ht = raw_lab_ht.annotate(person_id = hl.str(raw_lab_ht.person_id))
         raw_lab_ht = raw_lab_ht.key_by('person_id')
-        mega_meta_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_mega_sample_meta.ht')
-        mega_lab_ht = raw_lab_ht.annotate(**mega_meta_ht[raw_lab_ht.key])
-        mega_lab_ht = mega_lab_ht.filter(mega_lab_ht.high_quality)
-        mega_lab_ht.describe()
-        mega_lab_ht = mega_lab_ht.checkpoint(f'{DATA_PATH}/phenotype/lab_measurement/lab_measurement_MEGA_annotated.ht', overwrite=overwrite, _read_if_exists= not overwrite)
-        print(mega_lab_ht.aggregate(hl.agg.counter(mega_lab_ht.measurement_concept_id)))
-        print(len(mega_lab_ht.aggregate(hl.agg.collect_as_set(mega_lab_ht.measurement_concept_id))))
-
-        meta_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_sample_meta.ht')
         raw_lab_ht = raw_lab_ht.annotate(**meta_ht[raw_lab_ht.key])
         raw_lab_ht = raw_lab_ht.filter(hl.is_defined(raw_lab_ht.ancestry))
-        annotated_lab_ht = raw_lab_ht.checkpoint(f'{DATA_PATH}/phenotype/lab_measurement/lab_measurement_full_annotated.ht', overwrite=overwrite, _read_if_exists= not overwrite)
+        annotated_lab_ht = raw_lab_ht.checkpoint(f'{DATA_PATH}/phenotype/lab_measurement/lab_measurement_full_annotated.ht', _read_if_exists= True)
         annotated_lab_ht.describe()
         print(annotated_lab_ht.count())
-
+    
     annotated_lab_ht = hl.read_table(f'{DATA_PATH}/phenotype/lab_measurement/lab_measurement_full_annotated.ht')
     LAB_CODES = annotated_lab_ht.aggregate(hl.agg.collect_as_set(annotated_lab_ht.measurement_concept_id))
     print(f'Number of LAB CODES: {len(LAB_CODES)}')
     def _export_lab_ht(code, overwrite = False):
-        hl.init(app_name=f'Export lab measurement {code}',
-                gcs_requester_pays_configuration='aou-neale-gwas',
-                master='local[32]',
-                tmp_dir=TMP_BUCKET,
-                # worker_memory="highmem",
-                # worker_cores=8,
-                default_reference="GRCh38",
+        hl.init(app_name=f'Export lab measurement {code}', 
+                gcs_requester_pays_configuration='aou-neale-gwas', 
+                master='local[32]', 
+                tmp_dir=TMP_BUCKET, 
+                # worker_memory="highmem", 
+                # worker_cores=8, 
+                default_reference="GRCh38", 
                 log="/export_lab_measurement.log")
         annotated_lab_ht = hl.read_table(f'{DATA_PATH}/phenotype/lab_measurement/lab_measurement_full_annotated.ht')
         ht = annotated_lab_ht.filter(annotated_lab_ht.measurement_concept_id == code)
@@ -717,34 +684,24 @@ def write_annotated_lab_ht(b, overwrite = False):
     for code in LAB_CODES:
         j = b.new_python_job(name=f'Export lab measurement {code}')
         j.call(_export_lab_ht, code, overwrite)
-
+        
 def extract_mt_from_ht(name = 'r_drug', overwrite = False):
-    # https://batch.hail.is/batches/8264552/jobs/1
-    if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/raw/{name}_annotated.mt/_SUCCESS') or overwrite:
-        if name != 'physical_measurement':
-            ht = hl.read_table(f'{DATA_PATH}/phenotype/raw/{name}.ht')
-        else:
-            ht = hl.read_table(f'{DATA_PATH}/phenotype/{name}.ht')
-        if name == 'mhwb_survey':
-            ht = ht.drop('__index_level_0__')
-        if name in ['mcc2_phecode', 'mcc2_phecodex']:
-            ht = ht.key_by(person_id  = hl.format("%.0f", ht.person_id) )
-        else:
-            ht = ht.key_by(person_id = hl.str(ht.person_id))
-        columns = list(ht.row_value)
-        ht2 = ht.select(values=[hl.struct(value=ht[x])for x in columns]).annotate_globals(
-            columns=hl.map(lambda x: hl.struct(phenoname=x),
-                        hl.literal(columns)))
-        ht2 = ht2.checkpoint(f'{TMP_BUCKET}/v8/{name}.ht', overwrite=True)
-        mt = ht2._unlocalize_entries('values', 'columns', [])
-        mt = mt.checkpoint(f'{DATA_PATH}/phenotype/raw/{name}.mt', overwrite=overwrite, _read_if_exists= not overwrite)
-    mt = hl.read_matrix_table(f'{DATA_PATH}/phenotype/raw/{name}.mt')
-    mt = mt.key_rows_by(person_id = hl.str(mt.person_id))
-    mega_meta_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_mega_sample_meta.ht')
-    mt = mt.annotate_rows(**mega_meta_ht[mt.row_key])
+    if name != 'physical_measurement':
+        ht = hl.read_table(f'{DATA_PATH}/phenotype/raw/{name}.ht')
+    else: 
+        ht = hl.read_table(f'{DATA_PATH}/phenotype/{name}.ht')
+    if name in ['mcc2_phecode', 'mcc2_phecodex']:
+        ht = ht.key_by(person_id  = hl.format("%.0f", ht.person_id) )
+    else:
+        ht = ht.key_by(person_id = hl.str(ht.person_id))
+    columns = list(ht.row_value)
+    ht2 = ht.select(values=[hl.struct(value=ht[x])for x in columns]).annotate_globals(
+        columns=hl.map(lambda x: hl.struct(phenoname=x),
+                       hl.literal(columns)))
+    ht2 = ht2.checkpoint(f'{TMP_BUCKET}/v8/{name}.ht', overwrite=True)
+    mt = ht2._unlocalize_entries('values', 'columns', [])
+    mt = mt.checkpoint(f'{DATA_PATH}/phenotype/raw/{name}.mt', overwrite=overwrite, _read_if_exists= not overwrite)
     mt.describe()
-    mt = mt.checkpoint(f'{DATA_PATH}/phenotype/raw/{name}_annotated.mt', overwrite=overwrite, _read_if_exists= not overwrite)
-    print(mt.count())
     return mt
 
 def process_vat(overwrite=False):
@@ -770,7 +727,7 @@ def process_vds(overwrite=False):
     variant_data_ht = variant_data_ht.checkpoint(f'{DATA_PATH}/vat/aou_vds_variant_data_row_v8.ht', overwrite=True)
     variant_data_ht.describe()
     print(f"Number of variants: {variant_data_ht.count()}")
-
+    
 def process_pca(overwrite=False):
     # https://batch.hail.is/batches/8256149/jobs/1
     hl.init(
@@ -787,7 +744,7 @@ def process_pca(overwrite=False):
         ht = hl.import_table(f'gs://aou_analysis/v8/data/utils/pca/results/pca_{ANCESTRIES[0]}_pruned_scores_full.txt.bgz', key='s')
         ht = ht.annotate(ancestry = ANCESTRIES[0])
         for ancestry in ANCESTRIES[1:]:
-            tmp_ht = hl.import_table(f'gs://aou_analysis/v8/data/utils/pca/results/pca_{ancestry}_pruned_scores_full.txt.bgz', key='s')
+            tmp_ht = hl.import_table(f'gs://aou_analysis/v8/data/utils/pca/results/pca_{ancestry}_pruned_scores_full.txt.bgz', key='s')   
             tmp_ht = tmp_ht.annotate(ancestry = ancestry)
             ht = ht.union(tmp_ht)
         ht = ht.checkpoint(f'{DATA_PATH}/utils/pca/pca_pruned_scores_full.ht', overwrite=overwrite, _read_if_exists= not overwrite)
@@ -853,45 +810,8 @@ def process_related_data(overwrite=False):
     print(f"Number of samples: {ht.count()}")
     return ht
 
-def update_all_meta_ht(overwrite: bool):
-    hard_filter_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_hard_filter.ht')
-    hard_filter_ht = hard_filter_ht.select(
-        age = hard_filter_ht.age_at_cdr,
-        sex = hard_filter_ht.sex_at_birth,
-        race = hard_filter_ht.race,
-        age_group = hard_filter_ht.age_group,
-        ancestry = hard_filter_ht.ancestry_pred,
-        high_quality = True,
-    )
-    related_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_related_samples.ht')
-    hard_filter_ht = hard_filter_ht.annotate(
-        related=hl.is_defined(related_ht[hard_filter_ht.key]),
-    )
-    hard_filter_ht = hard_filter_ht.annotate(
-            sex=hl.if_else(
-                hard_filter_ht.sex == "Male",
-                1,
-                hl.if_else(hard_filter_ht.sex == "Female", 0, hl.missing(hl.tint32)),
-            ),  # https://atgu.slack.com/archives/C056MJF70J1/p1695909765150529?thread_ts=1695326201.653099&cid=C056MJF70J1
-            age=hard_filter_ht.age,
-            age2=hard_filter_ht.age*hard_filter_ht.age,
-        )
-    hard_filter_ht = hard_filter_ht.annotate(
-            age_sex=hard_filter_ht.age * hard_filter_ht.sex, age2_sex=hard_filter_ht.age2 * hard_filter_ht.sex
-    )
-    hard_filter_ht = hard_filter_ht.checkpoint('gs://aou_tmp/v8/mega_meta_tmp.ht', overwrite=True)
-
-    pca_ht = hl.read_table(f'{DATA_PATH}/utils/pca/results/pca_ALL_scores_full.ht')
-    # hard_filter_ht = hard_filter_ht.annotate(**{f'PC{i+1}': pca_ht[hard_filter_ht.key][f'PC{i+1}'] for i in range(50)})
-    ht = hard_filter_ht.join(pca_ht, 'outer')
-    ht.describe()
-    ht = ht.checkpoint(f'{DATA_PATH}/utils/aou_v8_mega_sample_meta.ht', overwrite=overwrite, _read_if_exists= not overwrite)
-    print(f"Number of samples: {ht.count()}")
-    print(f"Number of ancestries: {ht.aggregate(hl.agg.counter(ht.ancestry))}")
-    return ht
-
 def update_meta_ht(overwrite: bool):
-    # https://batch.hail.is/batches/8256150/jobs/1
+    # https://batch.hail.is/batches/8256150/jobs/1 
     hl.init(
         app_name=f'Process_meta_v8',
         gcs_requester_pays_configuration='aou-neale-gwas',
@@ -1010,7 +930,7 @@ def summarize_quantitative_phenotypes(name, overwrite):
                         )
         mt = mt.annotate_cols(**{f'n_cases_{ancestry}': mt.n_cases_by_ancestry.get(ancestry) for ancestry in ANCESTRIES})
         summary_ht = mt.cols()
-        return summary_ht
+        return summary_ht  
     summary_both_ht = _compute_summary_table(mt)
     summary_both_ht = summary_both_ht.key_by('phenoname')
     summary_both_ht = summary_both_ht.checkpoint(f'{DATA_PATH}/phenotype/summary/{name}_both_summary.ht', overwrite=overwrite, _read_if_exists= not overwrite)
@@ -1060,18 +980,18 @@ def summarize_binary_phenotypes(name, overwrite):
 
         summary_ht = mt.cols()
         summary_ht.describe()
-        # if name == 'r_drug':
-        #     # https://batch.hail.is/batches/8253446/jobs/1
-        #     for percent in [70, 80, 90]:
-        #         ht = hl.import_table(f'{DATA_PATH}/phenotype/summary/r_drug_curation_{percent}.csv', key='atc_code', impute=True, types={"atc_code": hl.tstr}, delimiter=',')
-        #         summary_ht = summary_ht.annotate(**{f'r_drug_curation_{percent}': ht[summary_ht.key].is_kept})
-        return summary_ht
-
+        if name == 'r_drug':
+            # https://batch.hail.is/batches/8253446/jobs/1
+            for percent in [70, 80, 90]:
+                ht = hl.import_table(f'{DATA_PATH}/phenotype/summary/r_drug_curation_{percent}.csv', key='atc_code', impute=True, types={"atc_code": hl.tstr}, delimiter=',')
+                summary_ht = summary_ht.annotate(**{f'r_drug_curation_{percent}': ht[summary_ht.key].is_kept})
+        return summary_ht 
+    
     summary_both_ht = _compute_summary_table(mt)
     summary_both_ht = summary_both_ht.key_by('phenoname')
     summary_both_ht = summary_both_ht.checkpoint(f'{DATA_PATH}/phenotype/summary/{name}_both_summary.ht', overwrite=overwrite, _read_if_exists= not overwrite)
     summary_both_ht.describe()
-
+    
     summary_male_ht = _compute_summary_table(mt.filter_rows(mt.sex == 1))
     summary_male_ht = summary_male_ht.key_by()
     summary_male_ht = summary_male_ht.key_by(phenoname = summary_male_ht.phenoname + '_male')
@@ -1083,7 +1003,7 @@ def summarize_binary_phenotypes(name, overwrite):
     summary_female_ht = summary_female_ht.key_by(phenoname = summary_female_ht.phenoname + '_female')
     summary_female_ht = summary_female_ht.checkpoint(f'{DATA_PATH}/phenotype/summary/{name}_female_summary.ht', overwrite=overwrite, _read_if_exists= not overwrite)
     summary_female_ht.describe()
-
+    
     summary_ht = summary_both_ht.union(summary_male_ht).union(summary_female_ht)
     summary_ht = summary_ht.checkpoint(f'{DATA_PATH}/phenotype/summary/{name}_summary.ht', overwrite=overwrite, _read_if_exists= not overwrite)
     summary_ht.describe()
@@ -1091,109 +1011,19 @@ def summarize_binary_phenotypes(name, overwrite):
     summary_ht.export(f'{DATA_PATH}/phenotype/summary/{name}_summary.txt.bgz')
     return summary_ht
 
-def summarize_random_phenotypes(overwrite: bool):
-    meta_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_sample_meta.ht')
-    ancestries =list(meta_ht.aggregate(hl.agg.collect_as_set(meta_ht.ancestry)))
-    full_ht = hl.read_table(f'{DATA_PATH}/phenotype/raw/random_pheno.ht')
-    fields = list(full_ht.row_value)
-    binary_fields = [field for field in fields if 'continuous' not in field]
-    quantitative_fields = [field for field in fields if 'continuous' in field]
-
-    def _summarize_random_pheno(ht, fields, name, meta_ht = meta_ht, sex='both', overwrite=False):
-        sub_ht = ht.select(**{field: ht[field] for field in fields})
-        columns = list(sub_ht.row_value)
-        sub_ht = sub_ht.select(values=[hl.struct(value=sub_ht[x])for x in columns]).annotate_globals(
-            columns=hl.map(lambda x: hl.struct(phenoname=x),
-                        hl.literal(columns)))
-        sub_ht = sub_ht.checkpoint(f'{TMP_BUCKET}/v8/random_pheno_{name}.ht', overwrite=overwrite, _read_if_exists= not overwrite)
-        mt = sub_ht._unlocalize_entries('values', 'columns', [])
-        mt = mt.checkpoint(f'{DATA_PATH}/phenotype/random_pheno_{name}.mt', overwrite=overwrite, _read_if_exists= not overwrite)
-        mt = mt.annotate_rows(**meta_ht[mt.row_key])
-        mt = mt.key_cols_by('phenoname')
-        if sex != 'both':
-            mt = mt.filter_rows(mt.sex == sex)
-
-        if name == 'binary':
-            mt = mt.select_cols(n_cases = hl.agg.count_where(mt.value==1),
-                            n_controls = hl.agg.count_where(mt.value==0),
-                            n_missing = hl.agg.count_where(hl.is_missing(mt.value)),
-                            n_cases_by_ancestry=hl.agg.group_by(mt.ancestry, hl.agg.count_where(mt.value==1)),
-                            n_controls_by_ancestry=hl.agg.group_by(mt.ancestry, hl.agg.count_where(mt.value==0)),
-                            n_samples_defined_by_ancestry=hl.agg.group_by(mt.ancestry, hl.agg.count_where(hl.is_defined(mt.value))),
-                            )
-            mt = mt.annotate_cols(**{f'n_cases_{ancestry}': mt.n_cases_by_ancestry.get(ancestry) for ancestry in ancestries},
-                                **{f'n_controls_{ancestry}': mt.n_controls_by_ancestry.get(ancestry) for ancestry in ancestries},
-                                **{f'n_samples_defined_{ancestry}': mt.n_samples_defined_by_ancestry.get(ancestry) for ancestry in ancestries},
-                                )
-        else:
-            mt = mt.annotate_cols(n_cases = hl.agg.count_where(hl.is_defined(mt.value)),
-                                   n_cases_by_ancestry=hl.agg.group_by(mt.ancestry, hl.agg.count_where(hl.is_defined(mt.value))),
-                                )
-            mt = mt.annotate_cols(**{f'n_cases_{ancestry}': mt.n_cases_by_ancestry.get(ancestry) for ancestry in ancestries})
-        summary_ht = mt.cols()
-
-        return summary_ht
-
-    binary_summary_ht = _summarize_random_pheno(full_ht, binary_fields, 'binary')
-    binary_summary_female_ht = _summarize_random_pheno(full_ht, binary_fields, 'binary', sex=0)
-    binary_summary_female_ht = binary_summary_female_ht.key_by()
-    binary_summary_female_ht = binary_summary_female_ht.key_by(phenoname = binary_summary_female_ht.phenoname + '_female')
-    binary_summary_male_ht = _summarize_random_pheno(full_ht, binary_fields, 'binary', sex=1)
-    binary_summary_male_ht = binary_summary_male_ht.key_by()
-    binary_summary_male_ht = binary_summary_male_ht.key_by(phenoname = binary_summary_male_ht.phenoname + '_male')
-    binary_summary_ht = binary_summary_ht.union(binary_summary_female_ht).union(binary_summary_male_ht)
-    binary_summary_ht = binary_summary_ht.checkpoint(f'{DATA_PATH}/phenotype/summary/random_pheno_binary_summary.ht', overwrite=True)
-    binary_summary_ht.export(f'{DATA_PATH}/phenotype/summary/random_pheno_binary_summary.txt.bgz')
-
-
-    quantitative_summary_ht = _summarize_random_pheno(full_ht, quantitative_fields, 'quantitative')
-    quantitative_summary_female_ht = _summarize_random_pheno(full_ht, quantitative_fields, 'quantitative', sex=0)
-    quantitative_summary_female_ht = quantitative_summary_female_ht.key_by()
-    quantitative_summary_female_ht = quantitative_summary_female_ht.key_by(phenoname = quantitative_summary_female_ht.phenoname + '_female')
-    quantitative_summary_male_ht = _summarize_random_pheno(full_ht, quantitative_fields, 'quantitative', sex=1)
-    quantitative_summary_male_ht = quantitative_summary_male_ht.key_by()
-    quantitative_summary_male_ht = quantitative_summary_male_ht.key_by(phenoname = quantitative_summary_male_ht.phenoname + '_male')
-    quantitative_summary_ht = quantitative_summary_ht.union(quantitative_summary_female_ht).union(quantitative_summary_male_ht)
-    quantitative_summary_ht = quantitative_summary_ht.checkpoint(f'{DATA_PATH}/phenotype/summary/random_pheno_quantitative_summary.ht', overwrite=True)
-    quantitative_summary_ht.export(f'{DATA_PATH}/phenotype/summary/random_pheno_quantitative_summary.txt.bgz')
-    return binary_summary_ht, quantitative_summary_ht
-
 def process_random_phenotype(overwrite: bool):
     # https://batch.hail.is/batches/8252601/jobs/1
     hl.init(
-        app_name=f'Process_random_phenotype_v8',
+        app_name=f'Summarize_binary_phenotypes_v8',
         gcs_requester_pays_configuration='aou-neale-gwas',
         master='local[32]',
         tmp_dir=TMP_BUCKET,
         worker_memory="highmem",
         worker_cores=8,
         default_reference="GRCh38",
-        log="/process_random_phenotype.log"
+        log="/summarize_binary_phenotypes.log"
     )
     meta_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_sample_meta.ht')
-    if (
-        not hl.hadoop_exists(
-            f'{DATA_PATH}/phenotype/random_pheno_mega.ht/_SUCCESS'
-        )
-        or overwrite
-    ):
-        mega_meta_ht = hl.read_table(f'{DATA_PATH}/utils/aou_v8_mega_sample_meta.ht')
-        full_ht = hl.import_table(
-            f'{DATA_PATH}/phenotype/raw/random_pheno/random_pheno_all.tsv',
-            key="userId",
-            impute=True,
-            types={"userId": hl.tstr},
-        )
-        full_ht = full_ht.checkpoint(
-            f'{DATA_PATH}/phenotype/raw/random_pheno/random_pheno_all.ht', overwrite=overwrite, _read_if_exists=not overwrite
-        )
-        full_ht = full_ht.join(mega_meta_ht, how="left")
-        full_ht = full_ht.filter(full_ht.high_quality)
-        full_ht = full_ht.checkpoint(
-            f'{DATA_PATH}/phenotype/random_pheno_mega_annotated.ht', overwrite=overwrite, _read_if_exists=not overwrite
-        )
-        print(full_ht.count())
-        print(full_ht.aggregate(hl.agg.counter(full_ht.ancestry)))
     if (
         not hl.hadoop_exists(
             f'{DATA_PATH}/phenotype/random_pheno.ht/_SUCCESS'
@@ -1224,7 +1054,7 @@ def process_random_phenotype(overwrite: bool):
         full_ht = hl.read_table(
             f'{TMP_BUCKET}/v8/phenotype/random_pheno_{ANCESTRIES[-1]}.ht'
         )
-
+        
         full_ht.describe()
         print(full_ht.count())
         full_ht = full_ht.checkpoint(
@@ -1232,7 +1062,6 @@ def process_random_phenotype(overwrite: bool):
             overwrite=overwrite,
             _read_if_exists=not overwrite
         )
-    full_ht = hl.read_table(f'{DATA_PATH}/phenotype/raw/random_pheno.ht')
     full_ht = full_ht.join(meta_ht, how="left")
     full_ht = full_ht.checkpoint(
         f'{DATA_PATH}/phenotype/random_pheno_annotated.ht',
@@ -1245,7 +1074,7 @@ def process_random_phenotype(overwrite: bool):
     return full_ht
 
 def export_pheno_by_anc_dict(overwrite=False):
-    # https://batch.hail.is/batches/8264575/jobs/1
+    # https://batch.hail.is/batches/8253815/jobs/1 
     hl.init(
         app_name=f'Export_phenotype_dictionary_v8',
         gcs_requester_pays_configuration='aou-neale-gwas',
@@ -1259,23 +1088,22 @@ def export_pheno_by_anc_dict(overwrite=False):
     if not hfs.exists(f'{DATA_PATH}/phenotype/summary/pheno_dict_raw.dict') or overwrite:
         all_phenos_by_group = {}
         raw_lab_ht = hl.read_table(f'{DATA_PATH}/phenotype/lab_measurement/lab_measurement_full_annotated.ht')
-        LAB_CODES = list(raw_lab_ht.aggregate(hl.agg.collect_as_set(raw_lab_ht.measurement_concept_id)))
-        lab_phenos_to_run = LAB_CODES + [f'{pheno}_male' for pheno in LAB_CODES] + [f'{pheno}_female' for pheno in LAB_CODES]
-        all_phenos_by_group['lab_measurement'] = lab_phenos_to_run
+        LAB_CODES = raw_lab_ht.aggregate(hl.agg.collect_as_set(raw_lab_ht.measurement_concept_id))
+        LAB_CODES = [f'{x}_{stat}' for x in LAB_CODES for stat in ['median', 'min', 'max', 'latest']]
+        all_phenos_by_group['lab_measurement'] = LAB_CODES
         raw_random_pheno_ht = hl.read_table(f'{DATA_PATH}/phenotype/raw/random_pheno.ht')
         random_phenos_to_run = list(raw_random_pheno_ht.row_value)
         all_phenos_by_group['random_pheno'] = random_phenos_to_run + [f'{pheno}_male' for pheno in random_phenos_to_run] + [f'{pheno}_female' for pheno in random_phenos_to_run]
         raw_gate_pheno_ht = hl.import_table(f'{DATA_PATH}/phenotype/summary/INCLUDE_GWAS_50+_cases.tsv', no_header=True)
         all_phenos_by_group['onset'] = [pheno for pheno in raw_gate_pheno_ht.aggregate(hl.agg.collect(raw_gate_pheno_ht.f0)) if pheno.startswith('Birth')]
         all_phenos_by_group['progression'] = [pheno for pheno in raw_gate_pheno_ht.aggregate(hl.agg.collect(raw_gate_pheno_ht.f0)) if not pheno.startswith('Birth')]
-
+        
         for category in PHENO_CATEGORIES:
             print(f'Loading {category} information......')
             if category in ['lab_measurement', 'random_pheno', 'onset', 'progression']:
                 continue
             ht = hl.read_table(f'{DATA_PATH}/phenotype/summary/{category}_summary.ht')
             all_phenos_by_group[category] = set(ht.phenoname.collect())
-
             write_pickle_dict(output=f'{DATA_PATH}/phenotype/summary/pheno_dict_raw.dict', dict =all_phenos_by_group)
 
     all_phenos_by_group = read_pickle_dict(f'{DATA_PATH}/phenotype/summary/pheno_dict_raw.dict')
@@ -1293,70 +1121,44 @@ def export_pheno_by_anc_dict(overwrite=False):
         binary_traits = binary_traits + list(all_phenos_by_group[category])
     print(f'Number of quantitative traits: {len(quantitative_traits)}\nNumber of binary traits: {len(binary_traits)}')
 
-    if not hfs.exists(f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_dict.dict'):
+    if not hfs.exists(f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_dict.dict') or overwrite:
         phenos_to_run_by_ancestry = {}
         phenos_to_run_by_ancestry_by_group = {}
-        phenos_to_run_by_ancestry['all'] = []
-        phenos_to_run_by_ancestry_by_group['all'] = {}
         lab_summary_ht = hl.read_table(f'{DATA_PATH}/phenotype/summary/lab_measurement_summary.ht')
         for ancestry in ANCESTRIES:
-            if ancestry == 'ALL': continue
             phenos_to_run_by_ancestry[ancestry.lower()] = []
             phenos_to_run_by_ancestry_by_group[ancestry.lower()] = {}
             lab_phenos_by_ancestry = lab_summary_ht.filter((lab_summary_ht.ancestry == ancestry.upper()) & (lab_summary_ht.n_cases >= 200))
             lab_phenos_by_ancestry = lab_phenos_by_ancestry.phenoname.collect()
-            lab_phenos_by_ancestry = [pheno for pheno in lab_phenos_by_ancestry if 'male' not in pheno]
+            lab_phenos_by_ancestry = [f'{x}_{stat}' for x in lab_phenos_by_ancestry for stat in ['median', 'min', 'max', 'latest']]
             phenos_to_run_by_ancestry_by_group[ancestry.lower()]['lab_measurement'] = lab_phenos_by_ancestry
             phenos_to_run_by_ancestry[ancestry.lower()] = phenos_to_run_by_ancestry[ancestry.lower()] + lab_phenos_by_ancestry
             if 'random_pheno' in all_phenos_by_group.keys():
                 random_pheno_lst = [x for x in all_phenos_by_group['random_pheno'] if x.startswith('random_0.5') and x.endswith(('_1', '_2', '_3', '_4', '_5'))]
-                random_pheno_lst = [pheno for pheno in random_pheno_lst if 'male' not in pheno]
                 phenos_to_run_by_ancestry_by_group[ancestry.lower()]['random_pheno'] = random_pheno_lst
                 phenos_to_run_by_ancestry[ancestry.lower()] = phenos_to_run_by_ancestry[ancestry.lower()] + random_pheno_lst
-        all_lab_phenos = all_phenos_by_group['lab_measurement']
-        all_lab_phenos = [pheno for pheno in all_lab_phenos if 'male' not in pheno]
-        phenos_to_run_by_ancestry_by_group['all']['lab_measurement'] = all_lab_phenos
-        phenos_to_run_by_ancestry_by_group['all']['random_pheno'] = random_pheno_lst
-        phenos_to_run_by_ancestry['all'] = phenos_to_run_by_ancestry['all'] + all_lab_phenos + random_pheno_lst
-
         for category in GATE_CATEGORIES:
             summary_ht = hl.read_table(f'{DATA_PATH}/phenotype/summary/{category}_summary_processed.ht')
-            summary_ht = summary_ht.filter(summary_ht.n_cases >= 200)
-            summary_ht = summary_ht.checkpoint(f'{TMP_BUCKET}/v8/phenotype/summary/{category}_n_cases_qced.ht', overwrite=True)
+            summary_ht = summary_ht.filter(summary_ht.n_cases >= 200) 
+            summary_ht = summary_ht.checkpoint(f'{TMP_BUCKET}/v8/phenotype/summary/{category}_n_cases_over_200.ht', overwrite=True)
             phenos = list(summary_ht.phenoname.collect())
             for ancestry in ANCESTRIES:
-                if ancestry == 'ALL': continue
                 ancestry_phenos = [pheno for pheno in phenos if ancestry.lower() in pheno]
                 phenos_to_run_by_ancestry_by_group[ancestry.lower()][category] = ancestry_phenos
                 phenos_to_run_by_ancestry[ancestry.lower()] = phenos_to_run_by_ancestry[ancestry.lower()] + ancestry_phenos
-            phenos_to_run_by_ancestry_by_group['all'][category] = []
 
         for category in PHENO_CATEGORIES:
             if category in ['lab_measurement', 'random_pheno', 'onset', 'progression']: continue
             pheno_ht = hl.read_table(f'{DATA_PATH}/phenotype/summary/{category}_summary.ht')
             for ancestry in ANCESTRIES:
-                if ancestry == 'ALL': continue
                 print(f'--------Loading {category} phenotypes for {ancestry.upper()}--------')
                 ancestry_pheno_ht = pheno_ht.filter(pheno_ht[f'n_cases_{ancestry}'] >= 200)
-                pheno_lst = ancestry_pheno_ht.phenoname.collect()
-                pheno_lst = [pheno for pheno in pheno_lst if 'male' not in pheno]
                 if category == 'r_drug':
-                    pheno_lst = [pheno for pheno in pheno_lst if len(pheno) <= 5]
+                    ancestry_pheno_ht = ancestry_pheno_ht.filter(ancestry_pheno_ht.r_drug_curation_80)
+                ancestry_pheno_ht = ancestry_pheno_ht.checkpoint(f'{TMP_BUCKET}/v8/phenotype/summary/{ancestry}_{category}_n_cases_over_200.ht', overwrite=True)
+                pheno_lst = ancestry_pheno_ht.phenoname.collect()
                 phenos_to_run_by_ancestry_by_group[ancestry.lower()][category] = pheno_lst
-                if category != 'mcc2_phecode':
-                    phenos_to_run_by_ancestry[ancestry.lower()] = phenos_to_run_by_ancestry[ancestry.lower()] + pheno_lst
-            if category != 'physical_measurement':
-                all_pheno_ht = hl.read_table(f'{DATA_PATH}/phenotype/summary/{category}_raw_summary.ht')
-                all_pheno_ht = all_pheno_ht.filter(all_pheno_ht.n_cases >= 200)
-                all_pheno_lst = all_pheno_ht.phenoname.collect()
-                all_pheno_lst = [pheno for pheno in all_pheno_lst if 'male' not in pheno]
-                phenos_to_run_by_ancestry_by_group['all'][category] = all_pheno_lst
-            else:
-                all_pheno_lst = all_phenos_by_group[category]
-                all_pheno_lst = [pheno for pheno in all_pheno_lst if 'male' not in pheno]
-                phenos_to_run_by_ancestry_by_group['all'][category] = all_pheno_lst
-            if category != 'mcc2_phecode':
-                phenos_to_run_by_ancestry['all'] = phenos_to_run_by_ancestry['all'] + all_pheno_lst
+                phenos_to_run_by_ancestry[ancestry.lower()] = phenos_to_run_by_ancestry[ancestry.lower()] + pheno_lst
         meta_pheno_lst = []
         for ancestry in ANCESTRIES:
             meta_pheno_lst = meta_pheno_lst + phenos_to_run_by_ancestry[ancestry.lower()]
@@ -1367,77 +1169,10 @@ def export_pheno_by_anc_dict(overwrite=False):
                           dict=phenos_to_run_by_ancestry_by_group)
         write_pickle_dict(output=f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_dict.dict',
                           dict=phenos_to_run_by_ancestry)
-
-    phenos_to_run_by_ancestry = read_pickle_dict(f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_dict.dict')
-    phenos_to_run_by_ancestry_by_group = read_pickle_dict(f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_by_group_dict.dict')
-    print(f'----------Number of phenotypes per category per ancestry (filtered to n_cases >= 200): --------------')
-    print([f"{ancestry.upper()}-{category}: {len(phenos_to_run_by_ancestry_by_group[ancestry.lower()][category])}" for ancestry in ANCESTRIES for category in list(all_phenos_by_group.keys())])
-    print([f"{ancestry.upper()}: {len(phenos_to_run_by_ancestry[ancestry.lower()])}" for ancestry in ANCESTRIES])
-
-def export_pheno_by_anc_by_sex_dict(sex = 'both', overwrite=False):
-    if not hl.hadoop_exists() or overwrite:
-        ht = hl.import_table('gs://aou_analysis/v8/data/phenotype/summary/aou_v8_phenotype_info_qced_with_meta.tsv', impute=True, delimiter = '\t')
-        ht.show()
-        print(ht.aggregate(hl.agg.counter(ht.ancestry)))
-        ht = ht.key_by('phenoname', 'ancestry')
-        ht = ht.checkpoint('gs://aou_analysis/v8/data/phenotype/summary/aou_v8_phenotype_meta_info_qced.ht', overwrite=True)
-    else:
-        ht = hl.read_table('gs://aou_analysis/v8/data/phenotype/summary/aou_v8_phenotype_meta_info_qced.ht')
-
-    fields = ['lab_measurement', 'physical_measurement', 'r_drug', 'pfhh_survey', 'mcc2_phecodex', 'random_pheno', 'onset', 'progression', 'mcc2_phecode']
-    ht = ht.key_by()
-    ht = ht.annotate(category = hl.if_else(ht.category == 'random_phenotype', 'random_pheno', ht.category), ancestry = ht.ancestry.lower())
-    sub_ht = ht.filter(ht.pheno_sex == sex)
-    ht_nested = sub_ht.group_by(sub_ht.ancestry).aggregate(
-        phenos_by_category=hl.agg.group_by(sub_ht.category, hl.agg.collect(sub_ht.phenoname))
-    )
-
-    rows = ht_nested.collect()
-    phenos_to_run_by_ancestry_by_group = {
-        row.ancestry: dict(row.phenos_by_category)
-        for row in rows
-    }
-
-    if sex== 'both':
-        ANCESTRIES = ['AFR', 'AMR', 'EAS', 'EUR', 'MID', 'SAS'] + ['ALL']
-        if not hl.hadoop_exists() or overwrite:
-            all_ht = hl.import_table('gs://aou_analysis/v8/data/phenotype/summary/aou_v8_phenotype_info_mega_qced.tsv', impute=True, delimiter = '\t')
-            all_ht.show()
-            print(all_ht.aggregate(hl.agg.counter(all_ht.category)))
-            all_ht = all_ht.key_by('phenoname')
-            all_ht = all_ht.checkpoint('gs://aou_analysis/v8/data/phenotype/summary/aou_v8_phenotype_mega_info_qced.ht', overwrite=True)
-        else:
-            all_ht = hl.read_table('gs://aou_analysis/v8/data/phenotype/summary/aou_v8_phenotype_mega_info_qced.ht')
-        all_ht = all_ht.key_by()
-        all_ht = all_ht.annotate(category = hl.if_else(all_ht.category == 'random_phenotype', 'random_pheno', all_ht.category), ancestry = all_ht.ancestry.lower())
-        all_ht_nested = all_ht.aggregate(hl.agg.group_by(all_ht.category, hl.agg.collect(all_ht.phenoname)))
-        phenos_to_run_by_ancestry_by_group['all'] = all_ht_nested
-        phenos_to_run_by_ancestry_by_group['all']['physical_measurement'] = [ pheno for pheno in all_phenos_by_group['physical_measurement'] if 'male' not in pheno]
-        phenos_to_run_by_ancestry_by_group['all']['lab_measurement'] = [pheno for pheno in all_phenos_by_group['lab_measurement'] if pheno != '3035774' and 'male' not in pheno]
-        phenos_to_run_by_ancestry_by_group['all']['random_pheno']  = [x for x in all_phenos_by_group['random_pheno'] if x.startswith('random_0.5') and x.endswith(('_1', '_2', '_3', '_4', '_5'))]
-
-    for anc in ANCESTRIES:
-        anc_group_list = list(phenos_to_run_by_ancestry_by_group[anc.lower()].keys())
-        for field in fields:
-            if field not in anc_group_list:
-                phenos_to_run_by_ancestry_by_group[anc.lower()][field] = []
-    write_pickle_dict(f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_by_group_dict_{sex}.dict', phenos_to_run_by_ancestry_by_group)
-
-    ht_grouped = sub_ht.group_by(sub_ht.ancestry).aggregate(
-        phenotypes=hl.agg.collect(sub_ht.phenoname)
-    )
-    rows = ht_grouped.collect()
-    phenos_to_run_by_ancestry = {row.ancestry: row.phenotypes for row in rows}
-    if sex == 'both':
-        phenos_to_run_by_ancestry_all = []
-        for field in fields:
-            phenos_to_run_by_ancestry_all = phenos_to_run_by_ancestry_all +  list(phenos_to_run_by_ancestry_by_group['all'][field])
-        phenos_to_run_by_ancestry['all'] = phenos_to_run_by_ancestry_all
-    write_pickle_dict(f'{DATA_PATH}/phenotype/summary/pheno_by_ancestry_dict_{sex}.dict', phenos_to_run_by_ancestry)
-
-    print(f'----------Number of phenotypes per category per ancestry (filtered to n_cases >= 200): --------------')
-    print([f"{ancestry.upper()}-{category}: {len(phenos_to_run_by_ancestry_by_group[ancestry.lower()][category])}" for ancestry in ANCESTRIES for category in fields])
-    print([f"{ancestry.upper()}: {len(phenos_to_run_by_ancestry[ancestry.lower()])}" for ancestry in ANCESTRIES])
+        
+        print(f'----------Number of phenotypes per category per ancestry (filtered to n_cases >= 200): --------------')
+        print([f"{ancestry.upper()}-{category}: {len(phenos_to_run_by_ancestry_by_group[ancestry.lower()][category])}" for ancestry in ANCESTRIES for category in list(all_phenos_by_group.keys())])
+        print([f"{ancestry.upper()}: {len(phenos_to_run_by_ancestry[ancestry.lower()])}" for ancestry in ANCESTRIES]) 
 
 def update_call_stats_ht(ancestry, data_type, pruned, overwrite):
     if data_type not in ['ACAF', 'Exome']:
@@ -1471,7 +1206,7 @@ def main(args):
                 default_python_image='us-central1-docker.pkg.dev/aou-neale-gwas/hail-batch/hail-python:0.2.133',
                 backend=backend,
             )
-
+        
         if args.run_vep:
             hl.init(
                 app_name=f'VEP_v8',
@@ -1479,34 +1214,15 @@ def main(args):
                 default_reference="GRCh38",
                 log=f"/VEP_v8.log"
             )
-            # indel_ht = hl.read_table(f'gs://aou_tmp/test_anno_variants.ht')
-            # # indel_ht = indel_ht.head(1)
-            # vep_ht = vep_or_lookup_vep(indel_ht, vep_version="vep105")
-            # vep_ht.describe()
-            # vep_ht.naive_coalesce(100).write(
-            #     f'{DATA_PATH}/vep/aou_v8_indel_debug_vep.ht',
-            #     overwrite=True,
-            # )
-            # try:
-            #     vep_ht = hl.read_table(f'{DATA_PATH}/vep/aou_v8_indel_debug_vep.ht')
-            #     vep_ht = process_consequences(vep_ht)
-            #     vep_ht = vep_ht.explode(vep_ht.vep.worst_csq_by_gene_canonical)
-            #     vep_ht.describe()
-            #     # vep_ht.vep.worst_csq_by_gene_canonical.lof.show(200)
-            #     print(vep_ht.count())
-            #     vep_ht.show()
-            # except:
-            #     pass
-            # vep_ht.vep.worst_csq_by_gene_canonical.lof.show(200)
             # variant_table_tag = 'aou_indel_vat_v8'
             variant_table_tag = 'aou_vds_variant_data_row_v8'
-            if not hl.hadoop_exists(f'{DATA_PATH}/vep/{variant_table_tag}_vep.ht') or args.overwrite:
-                # ht = hl.read_table(f'{DATA_PATH}/vat/{variant_table_tag}.ht')
-                # ht = hl.split_multi(ht)
-                # ht = ht.checkpoint(f'{DATA_PATH}/vat/{variant_table_tag}_split_multi.ht', overwrite=args.overwrite)
-                # indel_ht = ht.filter(~hl.is_snp(ht.alleles[0], ht.alleles[1]))
-                # indel_ht = indel_ht.naive_coalesce(5000).checkpoint(f'{DATA_PATH}/vat/{variant_table_tag}_indel_split_multi.ht', overwrite=args.overwrite)
-                indel_ht = hl.read_table(f'{DATA_PATH}/vat/{variant_table_tag}_indel_split_multi.ht', _n_partitions=5000)
+            if not hl.hadoop_exists(f'{DATA_PATH}/vat/{variant_table_tag}_vep.ht') or args.overwrite:
+                ht = hl.read_table(f'{DATA_PATH}/vat/{variant_table_tag}.ht')
+                ht = hl.split_multi(ht)
+                ht = ht.checkpoint(f'{DATA_PATH}/vat/{variant_table_tag}_split_multi.ht', overwrite=args.overwrite)
+                indel_ht = ht.filter(~hl.is_snp(ht.alleles[0], ht.alleles[1]))
+                indel_ht = indel_ht.naive_coalesce(5000).checkpoint(f'{DATA_PATH}/vat/{variant_table_tag}_indel_split_multi.ht', overwrite=args.overwrite)
+                indel_ht = hl.read_table(f'{DATA_PATH}/vat/{variant_table_tag}_indel_split_multi.ht', _n_partitions=50000)
                 vep_ht = vep_or_lookup_vep(indel_ht, vep_version="vep105")
                 vep_ht.describe()
                 vep_ht.write(
@@ -1520,9 +1236,7 @@ def main(args):
                 vep_ht.show()
             except:
                 pass
-            vep_ht = process_consequences(vep_ht)
-            vep_ht = vep_ht.explode(vep_ht.vep.worst_csq_by_gene_canonical)
-            vep_ht.vep.worst_csq_by_gene_canonical.lof.show(100)
+            vep_ht.show()
 
         if args.check_path:
             j = b.new_python_job(name=f"Check aou path")
@@ -1531,29 +1245,29 @@ def main(args):
         if args.copy_files:
             j = b.new_python_job(name=f"Copy files")
             j.call(copy_files, args.original_path, args.target_path)
-
+        
         if args.process_vat:
             j = b.new_python_job(name=f"Export VAT HT")
             j.call(process_vat, args.overwrite)
-
+        
         if args.process_vds:
             j = b.new_python_job(name=f"Export VDS")
             j.memory('highmem')
-            j.cpu(8)
+            j.cpu(8) 
             j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 32g --executor-memory 32g pyspark-shell')
             j.call(process_vds, args.overwrite)
 
         if args.process_pca_data:
             j = b.new_python_job(name=f"Export PCA HT")
             j.memory('highmem')
-            j.cpu(8)
+            j.cpu(8) 
             j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 32g --executor-memory 32g pyspark-shell')
             j.call(process_pca, args.overwrite)
-
+        
         if args.process_hard_filter_data:
             j = b.new_python_job(name=f"Export hard filter HT")
             j.call(process_hard_filter_data, args.overwrite)
-
+        
         if args.process_demographic_data:
             j = b.new_python_job(name=f"Export demographic HT")
             j.call(process_demographic_data, args.overwrite)
@@ -1566,30 +1280,15 @@ def main(args):
             j = b.new_python_job(name=f"Update meta HT")
             j.call(update_meta_ht, args.overwrite)
 
-        if args.update_all_meta_data:
-            if args.batch:
-                j = b.new_python_job(name=f"Update MEGA meta HT")
-                j.call(update_all_meta_ht, args.overwrite)
-            else:
-                update_all_meta_ht(args.overwrite)
-
         if args.update_random_phenotype:
             j = b.new_python_job(name=f"Update random phenotype HT")
             j.memory('highmem')
-            j.cpu(8)
+            j.cpu(8) 
             j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 80g --executor-memory 80g pyspark-shell')
             j.call(process_random_phenotype, args.overwrite)
 
-        if args.summarize_random_phenotype:
-            if args.batch:
-                j = b.new_python_job(name=f"Summarize random phenotype")
-                j.call(summarize_random_phenotypes, args.overwrite)
-            else:
-                summarize_random_phenotypes(args.overwrite)
-
         if args.export_raw_pheno_ht:
-            for name in ['mhwb_survey']:
-            # for name in PHENO_CATEGORIES:
+            for name in PHENO_CATEGORIES:
             # for name in FILENAMES:
                 if name in ['onset', 'progression']:
                     continue
@@ -1602,18 +1301,18 @@ def main(args):
                         j.call(write_raw_phenotype_ht, name, overwrite=True)
                     else:
                         write_raw_phenotype_ht(name, args.overwrite)
-
+        
         if args.write_raw_gate_summary_ht:
             if args.batch:
                 j = b.new_python_job(name=f"Write raw gate summary HT")
                 j.call(write_raw_gate_summary_ht, args.overwrite)
             else:
                 write_raw_gate_summary_ht(args.overwrite)
-
+        
         if args.write_raw_gate_pheno_ht:
             for name in GATE_CATEGORIES:
                 write_gate_pheno_ht(b, name, 200, args.overwrite)
-
+        
         if args.process_physical_measurements:
             if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/physical_measurement.ht/_SUCCESS') or args.overwrite:
                 if args.batch:
@@ -1621,54 +1320,51 @@ def main(args):
                     j.call(process_quantitative_phenotypes, args.overwrite)
                 else:
                     process_quantitative_phenotypes(args.overwrite)
-
+        
         if args.extract_mt_from_ht:
-            # for name in PHENO_CATEGORIES:
-            for name in ['r_drug']:
-                if name not in BINARY_CATEGORIES + ['physical_measurement']:
-                    continue
+            for name in PHENO_CATEGORIES:
                 print(f'---------------Extracting {name} MT from HT--------------')
-                if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/raw/{name}_annotated.mt/_SUCCESS') or args.overwrite:
+                if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/raw/{name}.mt/_SUCCESS') or args.overwrite:
                     if args.batch:
                         j = b.new_python_job(name=f"Extract {name} MT from HT")
                         j.memory('highmem')
-                        j.cpu(8)
+                        j.cpu(8) 
                         j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 32g --executor-memory 32g pyspark-shell')
-                        j.call(extract_mt_from_ht, name, args.overwrite)
+                        j.call(extract_mt_from_ht, name, args.overwrite) 
                     else:
                         extract_mt_from_ht(name, args.overwrite)
-
+                mt = hl.read_matrix_table(f'{DATA_PATH}/phenotype/raw/{name}.mt')
+                mt.describe()
+                mt.show()
+                print(mt.count())
+                print(mt.aggregate_rows(hl.agg.counter(mt.ancestry)))
+        
         if args.summarize_lab_measurement:
             if args.batch:
                 j = b.new_python_job(name="Summarize lab measurement")
-                j.memory('highmem')
-                j.cpu(8)
-                j.storage
                 j.call(summarize_lab_measurement, args.overwrite)
             else:
                 summarize_lab_measurement(args.overwrite)
-
+        
         if args.write_annotated_lab_ht:
             write_annotated_lab_ht(b=b, overwrite=args.overwrite)
-
+              
         if args.summarize_raw_binary_phenotypes:
-            # for name in BINARY_CATEGORIES:
-            for name in ['mhwb_survey']:
+            for name in BINARY_CATEGORIES:
                 job_depend_on = None
-                if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/raw/{name}.mt/_SUCCESS'):
+                if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/raw/{name}.mt/_SUCCESS') or args.overwrite:
                     if args.batch:
                         j_mt = b.new_python_job(name=f"Export {name} MT")
                         j_mt.memory('highmem')
-                        j_mt.cpu(8)
+                        j_mt.cpu(8) 
                         j_mt.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 32g --executor-memory 32g pyspark-shell')
-                        j_mt.call(extract_mt_from_ht, name, overwrite=True)
+                        j_mt.call(extract_mt_from_ht, name, overwrite=True) 
                         job_depend_on = j_mt
                     else:
                         extract_mt_from_ht(name, args.overwrite)
                 if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/summary/{name}_raw_summary.txt.bgz') or args.overwrite:
                     if args.batch:
                         j = b.new_python_job(name=f"Summarize binary phenotypes {name}")
-                        j.memory('6.5G')
                         if job_depend_on is not None:
                             j.depends_on(job_depend_on)
                         j.call(summarize_raw_binary_phenotypes, name, overwrite=True)
@@ -1693,96 +1389,83 @@ def main(args):
                         if job_depend_on is not None:
                             j.depends_on(job_depend_on)
                         j.memory('highmem')
-                        j.cpu(8)
+                        j.cpu(8) 
                         j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 32g --executor-memory 32g pyspark-shell')
                         j.call(summarize_quantitative_phenotypes, name, args.overwrite)
                     else:
                         summarize_quantitative_phenotypes(name, args.overwrite)
-
+        
         if args.summarize_binary_phenotypes_per_ancestry:
-            # for name in BINARY_CATEGORIES:
-            for name in ['mhwb_survey']:
+            BINARY_CATEGORIES = ['mcc2_phecode', 'mcc2_phecodex']
+            for name in BINARY_CATEGORIES:
                 print(f'---------------Summarizing binary phenotypes {name} per ancestry--------------')
                 job_depend_on = None
                 if not hl.hadoop_exists(f'{DATA_PATH}/phenotype/{name}_annotated.mt/_SUCCESS') or args.overwrite:
                     if args.batch:
                         j_annotate = b.new_python_job(name=f"Annotate {name} MT")
-                        j_annotate.memory('6.5G')
                         j_annotate.call(annotate_phenotype_tables, name, overwrite=True)
                         job_depend_on = j_annotate
                     else:
-                        hl.stop()
                         annotate_phenotype_tables(name, overwrite=True)
                 if args.batch:
                     j = b.new_python_job(name=f"Summarize binary phenotypes {name} per ancestry")
                     if job_depend_on is not None:
                         j.depends_on(job_depend_on)
                     j.memory('highmem')
-                    j.cpu(8)
+                    j.cpu(8) 
                     j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 32g --executor-memory 32g pyspark-shell')
                     j.call(summarize_binary_phenotypes, name, args.overwrite)
                 else:
-                    hl.stop()
                     summarize_binary_phenotypes(name, args.overwrite)
-                # mt = hl.read_matrix_table(f'{DATA_PATH}/phenotype/{name}_annotated.mt')
+                # mt = hl.read_matrix_table(f'{DATA_PATH}/phenotype/{name}_annotated.mt') 
                 # mt.describe()
                 # mt.show()
                 # print(mt.count())
                 # print(mt.aggregate_rows(hl.agg.counter(mt.ancestry)))
-                # print(mt.aggregate_cols(hl.agg.collect(mt.phenoname)))
-
+                # print(mt.aggregate_cols(hl.agg.collect(mt.phenoname))) 
+                
         if args.export_pheno_by_anc_dict:
             # https://batch.hail.is/batches/8254763/jobs/1
             if args.batch:
                 j = b.new_python_job(name=f"Export phenotype dictionary")
                 j.memory('highmem')
-                j.cpu(8)
+                j.cpu(8) 
                 j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 8g --executor-memory 8g pyspark-shell')
                 j.call(export_pheno_by_anc_dict, args.overwrite)
             else:
                 export_pheno_by_anc_dict(args.overwrite)
-
-        if args.export_pheno_by_anc_by_sex_dict:
-            for sex in ['male', 'female', 'both']:
-                if args.batch:
-                    j = b.new_python_job(name=f"Export phenotype dictionary by sex")
-                    j.call(export_pheno_by_anc_by_sex_dict, sex, args.overwrite)
-                else:
-                    export_pheno_by_anc_by_sex_dict(sex, args.overwrite)
-
+        
         if args.update_saige_intervals:
             if args.batch:
                 j = b.new_python_job(name=f"Update SAIGE variant intervals")
                 j.memory('highmem')
-                j.cpu(8)
+                j.cpu(8) 
                 j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 8g --executor-memory 8g pyspark-shell')
-                # j.call(update_variant_interval, CHUNK_SIZE['afr'], args.overwrite)
-                # j.call(update_variant_interval, CHUNK_SIZE['eur'], args.overwrite)
-                j.call(update_variant_interval, CHUNK_SIZE['all'], args.overwrite)
+                j.call(update_variant_interval, CHUNK_SIZE['afr'], args.overwrite)
+                j.call(update_variant_interval, CHUNK_SIZE['eur'], args.overwrite)
 
                 j = b.new_python_job(name=f"Update SAIGE gene intervals")
                 j.memory('highmem')
-                j.cpu(8)
+                j.cpu(8) 
                 j.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 8g --executor-memory 8g pyspark-shell')
-                j.call(update_gene_interval, N_GENE_PER_GROUP['all'], args.overwrite)
+                j.call(update_gene_interval, N_GENE_PER_GROUP, args.overwrite)
             else:
                 update_variant_interval(CHUNK_SIZE['afr'], args.overwrite)
                 update_variant_interval(CHUNK_SIZE['eur'], args.overwrite)
-                update_variant_interval(CHUNK_SIZE['all'], args.overwrite)
-                update_gene_interval(N_GENE_PER_GROUP['all'], args.overwrite)
-
+                update_gene_interval(N_GENE_PER_GROUP, args.overwrite)
+        
         if args.update_call_stats_ht:
             hl.stop()
             hl.init(
                 app_name=f'Update_call_stats_v8',
                 gcs_requester_pays_configuration='aou-neale-gwas',
-                # master='local[32]',
+                master='local[32]',
                 tmp_dir=TMP_BUCKET,
                 worker_memory="highmem",
                 worker_cores=8,
                 default_reference="GRCh38",
                 log=f"/update_call_stats_v8.log"
-            )
+            )       
             for data_type in ['ACAF', 'Exome']:
                 print(f'Updating call stats {data_type}...')
                 for ancestry in ANCESTRIES:
@@ -1790,62 +1473,22 @@ def main(args):
                         print(f'Updating call stats {ancestry} {data_type} pre_pruning...')
                         j1 = b.new_python_job(name=f"Update call stats {ancestry} {data_type} pre_pruning")
                         j1.memory('highmem')
-                        j1.cpu(8)
+                        j1.cpu(8) 
                         j1.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 24g --executor-memory 24g pyspark-shell')
                         j1.call(update_call_stats_ht, ancestry, data_type, pruned=False, overwrite=args.overwrite)
-                        if not hfs.exists(f'{DATA_PATH}/utils/pca/results/{ancestry.lower()}_pca_centroid_pruned.ht/_SUCCESS'):
+                        if hfs.exists(f'{DATA_PATH}/utils/pca/results/{ancestry.lower()}_pca_centroid_pruned.ht/_SUCCESS'):
                             print(f'Updating call stats {ancestry} {data_type} pruned...')
                             j2 = b.new_python_job(name=f"Update call stats {ancestry} {data_type} pruned")
                             j2.memory('highmem')
-                            j2.cpu(8)
+                            j2.cpu(8) 
                             j2.env('PYSPARK_SUBMIT_ARGS', '--driver-memory 24g --executor-memory 24g pyspark-shell')
                             j2.call(update_call_stats_ht, ancestry, data_type, pruned=True, overwrite=args.overwrite)
                     else:
                         print(f'Updating call stats {ancestry} {data_type} pre_pruning...')
                         update_call_stats_ht(ancestry, data_type, pruned=False, overwrite=args.overwrite)
-                        if not hfs.exists(f'{DATA_PATH}/utils/pca/results/{ancestry.lower()}_pca_centroid_pruned.ht/_SUCCESS') and not hfs.exists(f'{DATA_PATH}/utils/call_stats/{data_type}_pruned/{ancestry.upper()}_{data_type}_call_stats.ht/_SUCCESS'):
+                        if hfs.exists(f'{DATA_PATH}/utils/pca/results/{ancestry.lower()}_pca_centroid_pruned.ht/_SUCCESS') and not hfs.exists(f'{DATA_PATH}/utils/call_stats/{data_type}_pruned/{ancestry.upper()}_{data_type}_call_stats.ht/_SUCCESS'):
                             print(f'Updating call stats {ancestry} {data_type} pruned...')
                             update_call_stats_ht(ancestry, data_type, pruned=True, overwrite=args.overwrite)
-
-        if args.compute_caf:
-            for ancestry in ANCESTRIES:
-                caf_path = f'gs://aou_analysis/v8/data/utils/CAF_pruned/{ancestry}_CAF.ht'
-                if not hl.hadoop_exists(caf_path):
-                    print(f'Exporting CAF for {ancestry} to {caf_path}...')
-                    gene_map_ht = hl.read_table(f'gs://aou_analysis/v8/data/utils/gene_map/aou_{ancestry}_gene_map_processed_v8.ht')
-                    gene_map_ht = gene_map_ht.explode('variants')
-                    gene_map_ht = gene_map_ht.annotate(
-                        annotation = gene_map_ht.annotation.split(' ')[0],
-                        locus = hl.locus(gene_map_ht.variants.split(':')[0], hl.int32(gene_map_ht.variants.split(':')[1]), reference_genome='GRCh38'),
-                        alleles = [gene_map_ht.variants.split(':')[2], gene_map_ht.variants.split(':')[3]]
-                        )
-                    gene_map_ht = gene_map_ht.key_by('locus', 'alleles')
-                    gene_map_ht = gene_map_ht.drop('common_variant', 'start', 'variants')
-                    gene_map_ht.describe()
-
-                    ht = hl.read_table(f'gs://aou_analysis/v8/data/utils/call_stats/exome_pruned/{ancestry}_exome_call_stats.ht')
-                    gene_map_ht = gene_map_ht.annotate(
-                        call_stats = ht[gene_map_ht.locus, gene_map_ht.alleles].call_stats
-                    )
-                    gene_map_ht.describe()
-                    gene_map_ht = gene_map_ht.filter(hl.is_defined(gene_map_ht.call_stats))
-                    gene_map_ht = gene_map_ht.annotate(annotation = hl.if_else(hl.literal({"missense", "LC"}).contains(gene_map_ht.annotation), "missenseLC", gene_map_ht.annotation))
-                    sub_ht = gene_map_ht.filter(
-                        hl.literal({"missenseLC", "pLoF"}).contains(gene_map_ht.annotation)
-                    )
-                    sub_ht = sub_ht.key_by()
-                    sub_ht = sub_ht.annotate(annotation="pLoF;missenseLC")
-                    caf_ht = gene_map_ht.group_by('gene_id', 'gene_symbol', 'annotation').aggregate(**{ f'CAF':hl.agg.sum(gene_map_ht.call_stats.AF[1])},
-                                                                                            **{f'CAF_0.01': hl.agg.filter(gene_map_ht.call_stats.AF[1] < 0.01 ,hl.agg.sum(gene_map_ht.call_stats.AF[1]))},
-                                                                                            **{f'CAF_0.001': hl.agg.filter(gene_map_ht.call_stats.AF[1] < 0.001 ,hl.agg.sum(gene_map_ht.call_stats.AF[1]))},
-                                                                                            **{f'CAF_0.0001': hl.agg.filter(gene_map_ht.call_stats.AF[1] < 0.0001 ,hl.agg.sum(gene_map_ht.call_stats.AF[1]))})
-                    sub_caf_ht = sub_ht.group_by('gene_id', 'gene_symbol', 'annotation').aggregate(**{f'CAF':hl.agg.sum(sub_ht.call_stats.AF[1])},
-                                                                                                    **{f'CAF_0.01': hl.agg.filter(sub_ht.call_stats.AF[1] < 0.01 ,hl.agg.sum(sub_ht.call_stats.AF[1]))},
-                                                                                                    **{f'CAF_0.001': hl.agg.filter(sub_ht.call_stats.AF[1] < 0.001 ,hl.agg.sum(sub_ht.call_stats.AF[1]))},
-                                                                                                    **{f'CAF_0.0001': hl.agg.filter(sub_ht.call_stats.AF[1] < 0.0001 ,hl.agg.sum(sub_ht.call_stats.AF[1]))})
-                    caf_ht = caf_ht.union(sub_caf_ht)
-                    caf_ht.describe()
-                    caf_ht.write(caf_path, overwrite=True)
 
         if args.batch:
             b.run()
@@ -1878,19 +1521,19 @@ if __name__ == "__main__":
         "--original-path",
         help="The original path",
         type=str,
-        default=f'gs://allxall-phenotypes-v2/aou_hla_v9_v9-hla-genotypes.tsv'
+        default=f'{ORIGINAL_PCA_PATH}/results/pca_SAS_pruned_scores_full.txt.bgz'
     )
     parser.add_argument(
         "--target-path",
         help="The target path",
         type=str,
-        default=f'gs://aou_analysis/v8/data/hla/aou_hla_v9_v9-hla-genotypes.tsv'
+        default=f'{DATA_PATH}/utils/pca/pca_SAS_pruned_scores_full.txt.bgz'
     )
     parser.add_argument(
         "--path-to-check",
         help="The path to check",
         type=str,
-        default='gs://allxall-phenotypes-v2'
+        default=ORIGINAL_DATA_ROOT
     )
     parser.add_argument(
         "--export-raw-pheno-ht",
@@ -1938,18 +1581,8 @@ if __name__ == "__main__":
         action="store_true",
     )
     parser.add_argument(
-        "--update-all-meta-data",
-        help="Update all meta data",
-        action="store_true",
-    )
-    parser.add_argument(
         "--update-random-phenotype",
         help="Update random phenotype HT",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--summarize-random-phenotype",
-        help="Summarize random phenotype HT",
         action="store_true",
     )
     parser.add_argument(
@@ -1993,11 +1626,6 @@ if __name__ == "__main__":
         action="store_true",
     )
     parser.add_argument(
-        "--export-pheno-by-anc-by-sex-dict",
-        help="Export phenotype dictionary by sex",
-        action="store_true",
-    )
-    parser.add_argument(
         "--batch",
         help="Run the pipeline in Batch, not QoB or dataproc",
         action="store_true",
@@ -2020,11 +1648,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "--process-vds",
         help="Process VDS",
-        action="store_true",
-    )
-    parser.add_argument(
-        "--compute-caf",
-        help="Compute CAF",
         action="store_true",
     )
     args = parser.parse_args()

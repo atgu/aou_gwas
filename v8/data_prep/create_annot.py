@@ -6,9 +6,6 @@ import argparse
 import hail as hl
 import hailtop.batch as hb
 import hailtop.fs as hfs
-import gnomad
-from importlib.metadata import version, PackageNotFoundError
-print(version('gnomad'))
 
 # Global constants
 TRANCHE = "v8"
@@ -83,18 +80,15 @@ def merge_snpindel(overwrite = False, batch_mode=False):
     
     print("Merging SNP and INDEL VEP annotations...")
     vep_ht = snp_ht.union(indel_ht, unify=True)
-    print(f"Writing merged raw VEP table to {SNPINDEL_OUT_PATH.replace('.ht', '_raw.ht')}...")
-    vep_ht = vep_ht.naive_coalesce(1000).checkpoint(SNPINDEL_OUT_PATH.replace('.ht', '_raw.ht'), _read_if_exists=True)
     
-    vep_ht = vep_ht.annotate(vep=vep_ht.vep.annotate(transcript_consequences=vep_ht.vep.transcript_consequences.filter(lambda x: x.gene_id.startswith('ENSG'))))
     process_vep_ht = process_consequences(vep_ht)
     vep_ht = vep_ht.annotate(
         worst_csq_by_gene_canonical=process_vep_ht[vep_ht.key].vep.worst_csq_by_gene_canonical
     )
     
-    # vep_ht = vep_ht.naive_coalesce(1000)
+    vep_ht = vep_ht.naive_coalesce(3000)
     print(f"Writing merged VEP table to {SNPINDEL_OUT_PATH}...")
-    vep_ht = vep_ht.checkpoint(SNPINDEL_OUT_PATH, overwrite=overwrite, _read_if_exists=not overwrite)
+    vep_ht = vep_ht.checkpoint(SNPINDEL_OUT_PATH, overwrite=overwrite)
     
     return vep_ht
 
@@ -114,7 +108,7 @@ def create_raw_gene_map(pop: str, overwrite: bool = False, batch_mode=False):
         initialize_hail(batch_mode=batch_mode, log_file=f"/create_raw_gene_map_{pop}.log")
     
     # Load VEP table
-    snp_indel_vep_path = SNPINDEL_OUT_PATH.replace('.ht', '_raw.ht')
+    snp_indel_vep_path = SNPINDEL_OUT_PATH
     try:
         snp_indel_vep_ht = hl.read_table(snp_indel_vep_path)
         print(snp_indel_vep_ht.count())
@@ -126,10 +120,8 @@ def create_raw_gene_map(pop: str, overwrite: bool = False, batch_mode=False):
     if not overwrite and hl.hadoop_exists(gene_map_ht_path):
         print(f"Raw gene map file already exists for {pop} and overwrite=False. Skipping creation.")
         return
-    if pop.lower() != 'all':
-        call_stats_ht_path = f"{ANALYSIS_BUCKET}/{TRANCHE}/data/utils/call_stats/exome_pruned/{pop}_exome_call_stats.ht"
-    else:
-        call_stats_ht_path = f"{ANALYSIS_BUCKET}/{TRANCHE}/data/utils/call_stats/exome_pre_pruning/ALL_exome_call_stats.ht"
+    
+    call_stats_ht_path = f"{ANALYSIS_BUCKET}/{TRANCHE}/data/utils/call_stats/exome_pruned/{pop}_exome_call_stats.ht"
     print(f"Loading call stats from {call_stats_ht_path}...")
     call_stats_ht = hl.read_table(call_stats_ht_path)
     call_stats_ht = call_stats_ht.filter(call_stats_ht.call_stats.AC[1] > 0)

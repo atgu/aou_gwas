@@ -3,7 +3,7 @@
 import hail as hl
 
 ##################### ROOT PATHs #####################
-TRANCHE = "v8"
+TRANCHE = "250k"
 RESULTS_BUCKET = "gs://aou_results"
 ANALYSIS_BUCKET = "gs://aou_analysis"
 MY_BUCKET = "gs://aou_wlu"

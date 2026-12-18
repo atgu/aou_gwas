@@ -12,9 +12,3 @@ hail-*.log
 
 # macOS
 .DS_Store
-
-# Retired production script retained locally
-/scripts/pre_process_saige_data.py
-
-# Container build files are excluded from the publication repository
-[Dd]ockerfile*
