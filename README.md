@@ -4,7 +4,7 @@
 > This repository contains the production analysis and figure-generation code,
 > which requires adaptation for use in the *All of Us* Researcher Workbench.
 > Workbench tutorials are available, and a dedicated single-phenotype GWAS and
-> RVAS pipeline is forthcoming.
+> RVAS pipeline is currently under review for release.
 
 For more information, see the [preprint and its supplementary materials](https://www.medrxiv.org/content/10.64898/2026.05.08.26350964v1).
 
@@ -24,8 +24,8 @@ The Workbench tables require Controlled Tier access. See the [official overview]
 | Step | Implementation |
 | --- | --- |
 | Phenotype construction | [Workbench tutorial][tutorial] |
-| Genotype and mask selection | Workbench pipeline: coming soon |
-| Association testing | Workbench pipeline: coming soon |
+| Genotype and mask selection | Workbench pipeline: currently under review for release |
+| Association testing | Workbench pipeline: currently under review for release |
 | Meta-analysis | [Cross-ancestry meta-analysis](v8/pipeline/saige_aou_v8.py) (`--create-meta-analysis-ht`) |
 | Output formatting | [Workbench tutorial][tutorial] |
 
