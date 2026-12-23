@@ -223,9 +223,11 @@ def annotate_expected_pvalue(
         k:int = 5000,
         quantiles: List[float] = [0.7, 0.5, 0.1, 0.01, 0.001]
     ):
+    ht = ht.filter(hl.is_defined(ht[p_field]))
     n = ht.count()
     print(f"Total variants: {n}")
-    ht = ht.filter(hl.is_defined(ht[p_field]))
+    if n == 0:
+        raise ValueError(f'No defined p values in {p_field}')
     keys = list(ht.key)
     if method == 'exact':
         ht = ht.key_by()
@@ -238,7 +240,12 @@ def annotate_expected_pvalue(
             pos = q * n
             lo = int(math.floor(pos))
             hi = int(math.ceil(pos))
-            if lo == hi:
+            if q == 0.5:
+                if n % 2:
+                    p_at_q = ht.filter(ht.idx == (n + 1) // 2)
+                else:
+                    p_at_q = ht.filter((ht.idx == n // 2) | (ht.idx == n // 2 + 1))
+            elif lo == hi:
                 p_at_q = ht.filter(ht.idx == pos)
             else:
                 p_at_q = ht.filter((ht.idx == lo) | (ht.idx == hi))
@@ -259,37 +266,45 @@ def annotate_expected_pvalue(
         ht = ht.annotate(p_rank_upper=hl.enumerate(ht.ranks['values']).find(lambda x: x[1] >= ht[p_field]))
         ht = ht.annotate(p_rank=ht.p_rank_upper[0],
                             upper_pvalue=ht.p_rank_upper[1])
-        ht = ht.annotate(lower_pvalue=ht.ranks['values'][ht.p_rank - 1],
-                            lower_rank=ht.ranks['ranks'][ht.p_rank - 1],
+        ht = ht.annotate(lower_pvalue=ht.ranks['values'][hl.max(0, ht.p_rank - 1)],
+                            lower_rank=ht.ranks['ranks'][hl.max(0, ht.p_rank - 1)],
                             upper_rank=ht.ranks['ranks'][ht.p_rank],
                             )
         ht = ht.annotate(
-            rank=hl.int64(hl.floor((ht.upper_rank - ht.lower_rank) / (ht.upper_pvalue - ht.lower_pvalue) * (
-                    ht[p_field] - ht.lower_pvalue) + ht.lower_rank)))
+            rank=hl.int64(hl.if_else(ht.upper_pvalue == ht.lower_pvalue, ht.lower_rank,
+                hl.floor((ht.upper_rank - ht.lower_rank) / (ht.upper_pvalue - ht.lower_pvalue) * (
+                    ht[p_field] - ht.lower_pvalue) + ht.lower_rank))))
         import time
         ht = ht.checkpoint(f'gs://aou_tmp/{time.time()}.ht')
         top_ht = ht.filter((ht.rank < n * 0.01) | (ht[p_field] < 1e-3))
         rest_ht = ht.filter((ht.rank >= n * 0.01) & (ht[p_field] >= 1e-3))
+        n_top = top_ht.count()
+        # CDF ranks estimate counts below a value (zero-based). Keep the
+        # approximate remainder after the exactly ranked tail, within 1..N.
+        rest_ht = rest_ht.annotate(rank=hl.int64(hl.min(n, hl.max(n_top + 1, rest_ht.rank + 1))))
 
         top_ht = top_ht.key_by()
         top_ht = top_ht.order_by(top_ht[p_field]).add_index('rank')
+        top_ht = top_ht.annotate(rank=top_ht.rank + 1)
         top_ht = top_ht.key_by(*keys)
         ht = top_ht.union(rest_ht)
-        ht = ht.annotate(Pvalue_expected=ht.rank / (n + 1))
+        ht = ht.annotate(**{f'{p_field}_expected': ht.rank / (n + 1)})
         ht = ht.drop('p_rank_upper', 'p_rank', 'upper_pvalue', 'lower_pvalue', 'lower_rank', 'upper_rank')
 
         from bisect import bisect
-        quantile_indices = [hl.eval(hl.floor(n * q)) for q in quantiles]
-        quantile_upper_idx = [bisect(hl.eval(ht.ranks[1]), idx) for idx in quantile_indices]
-        quantile_upper_rank = [hl.eval(ht.ranks[1])[idx] for idx in quantile_upper_idx]
-        quantile_lower_rank = [hl.eval(ht.ranks[1])[idx - 1] for idx in quantile_upper_idx]
-        quantile_upper_pvalue = [hl.eval(ht.ranks[0])[idx] for idx in quantile_upper_idx]
-        quantile_lower_pvalue = [hl.eval(ht.ranks[0])[idx - 1] for idx in quantile_upper_idx]
-        quantile_p = [((hl.eval(hl.floor(n * quantile)) - lower_rank) / 
-               (upper_rank - lower_rank)) * 
-               (upper_pvalue - lower_pvalue) + lower_pvalue 
-              for quantile, upper_rank, lower_rank, upper_pvalue, lower_pvalue 
-              in zip(quantiles, quantile_upper_rank, quantile_lower_rank, quantile_upper_pvalue, quantile_lower_pvalue)]
+        cdf = hl.eval(ht.ranks)
+        quantile_p = []
+        for q in quantiles:
+            position = n * q
+            upper_idx = bisect(cdf['ranks'], position)
+            if upper_idx >= len(cdf['values']):
+                quantile_p.append(cdf['values'][-1])
+            else:
+                lower_idx = max(0, upper_idx - 1)
+                fraction = (position - cdf['ranks'][lower_idx]) / (
+                    cdf['ranks'][upper_idx] - cdf['ranks'][lower_idx])
+                quantile_p.append(cdf['values'][lower_idx] + fraction * (
+                    cdf['values'][upper_idx] - cdf['values'][lower_idx]))
         quantile_p_dict = dict(zip(quantiles, quantile_p))
         quantile_lambda = [hl.eval(hl.qchisqtail(p=p, df=1, ncp=0, lower_tail=False) /
                         hl.qchisqtail(p=q, df=1, ncp=0, lower_tail=True)) for p, q in zip(quantile_p, quantiles)]
